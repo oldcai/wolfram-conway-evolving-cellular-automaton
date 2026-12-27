@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>晨星联 FC · 5v5 AI 足球经理</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Shared Vector Icon Sprite (zero emoji / unicode icon fallbacks) -->
+  <svg class="svg-sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <symbol id="icon-crest-home" viewBox="0 0 32 36">
+        <path d="M16 1.5 L30 6.8 L29 22 Q27.2 30.8 16 34.5 Q4.8 30.8 3 22 L2 6.8 Z" fill="#DC4C3E" stroke="#F5DFB0" stroke-width="1.8" />
+        <line x1="5" y1="13" x2="27" y2="13" stroke="#F5DFB0" stroke-width="1.5" stroke-opacity="0.72" />
+        <text x="16" y="25.5" text-anchor="middle" font-family="'DIN Alternate','SF Pro Display',sans-serif" font-size="11.5" font-weight="700" fill="#F5DFB0" letter-spacing="0.4">MS</text>
+      </symbol>
+      <symbol id="icon-crest-away" viewBox="0 0 32 36">
+        <path d="M16 1.5 L30 6.8 L29 22 Q27.2 30.8 16 34.5 Q4.8 30.8 3 22 L2 6.8 Z" fill="#3B82C4" stroke="#D9ECFF" stroke-width="1.8" />
+        <line x1="5" y1="13" x2="27" y2="13" stroke="#D9ECFF" stroke-width="1.5" stroke-opacity="0.72" />
+        <text x="16" y="25.5" text-anchor="middle" font-family="'DIN Alternate','SF Pro Display',sans-serif" font-size="11.5" font-weight="700" fill="#D9ECFF" letter-spacing="0.4">HM</text>
+      </symbol>
+      <symbol id="icon-play" viewBox="0 0 16 16">
+        <polygon points="4,2.5 13.5,8 4,13.5" fill="currentColor" />
+      </symbol>
+      <symbol id="icon-pause" viewBox="0 0 16 16">
+        <rect x="3.5" y="2.5" width="3.2" height="11" rx="0.9" fill="currentColor" />
+        <rect x="9.3" y="2.5" width="3.2" height="11" rx="0.9" fill="currentColor" />
+      </symbol>
+      <symbol id="icon-close" viewBox="0 0 14 14">
+        <path d="M3.2 3.2 L10.8 10.8 M10.8 3.2 L3.2 10.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+      </symbol>
+      <symbol id="icon-back" viewBox="0 0 16 16">
+        <path d="M12.5 8 H3.5 M7.5 4 L3.5 8 L7.5 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+      </symbol>
+      <symbol id="icon-ball" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6.4" fill="none" stroke="currentColor" stroke-width="1.5" />
+        <polygon points="8,4.9 10.8,7 9.7,10.3 6.3,10.3 5.2,7" fill="currentColor" />
+      </symbol>
+      <symbol id="icon-star" viewBox="0 0 14 14">
+        <polygon points="7,1.4 8.6,5.4 12.6,7 8.6,8.6 7,12.6 5.4,8.6 1.4,7 5.4,5.4" fill="currentColor" />
+      </symbol>
+      <symbol id="icon-coin" viewBox="0 0 22 22">
+        <circle cx="11" cy="11" r="9.6" fill="#2D2514" stroke="#EAB348" stroke-width="1.5" />
+        <text x="11" y="15.2" text-anchor="middle" font-family="'DIN Alternate','SF Pro Display',sans-serif" font-size="11.5" font-weight="700" fill="#EAB348">¥</text>
+      </symbol>
+    </defs>
+  </svg>
+
+  <div id="app" class="app-shell" data-view="training">
+    <!-- =================================================================== -->
+    <!-- TOP GLOBAL CLUB HEADER (Visible on Training / Squad / Market / League) -->
+    <!-- =================================================================== -->
+    <header id="club-header" class="club-header">
+      <div class="header-club">
+        <svg class="club-crest" width="30" height="34" aria-hidden="true">
+          <use href="#icon-crest-home"></use>
+        </svg>
+        <div class="club-meta">
+          <div id="club-name" class="club-name">晨星联 FC</div>
+          <div id="club-standing" class="club-standing">乙级联赛 · 第 3 名 · 第 7 周</div>
+        </div>
+      </div>
+
+      <div class="header-divider" aria-hidden="true"></div>
+
+      <nav class="main-nav" role="tablist" aria-label="主功能导航">
+        <button class="nav-tab is-active" role="tab" aria-selected="true" data-nav="training">训练场</button>
+        <button class="nav-tab" role="tab" aria-selected="false" data-nav="match">比赛日</button>
+        <button class="nav-tab" role="tab" aria-selected="false" data-nav="squad">阵容战术</button>
+        <button class="nav-tab" role="tab" aria-selected="false" data-nav="market">转会市场</button>
+        <button class="nav-tab" role="tab" aria-selected="false" data-nav="league">联赛与流派</button>
+      </nav>
+
+      <div class="header-telemetry">
+        <div class="telemetry-item">
+          <span class="telemetry-label">下轮对手</span>
+          <span class="telemetry-value telemetry-opp">
+            <span class="team-dot team-dot--away" aria-hidden="true"></span>
+            <strong id="hdr-next-opp">铁锤竞技</strong>
+            <span id="hdr-next-form" class="telemetry-accent-away num">3-1 反击</span>
+          </span>
+        </div>
+
+        <div class="telemetry-item">
+          <span class="telemetry-label">本周训练槽</span>
+          <span class="telemetry-slots">
+            <span id="hdr-slot-pips" class="slot-pips" aria-hidden="true">
+              <span class="slot-pip is-filled"></span>
+              <span class="slot-pip is-filled"></span>
+            </span>
+            <strong id="hdr-slot-count" class="num text-accent">2/2</strong>
+          </span>
+        </div>
+
+        <div class="telemetry-item telemetry-coins">
+          <svg class="coin-icon" width="22" height="22" aria-hidden="true">
+            <use href="#icon-coin"></use>
+          </svg>
+          <div>
+            <span class="telemetry-label">俱乐部金币</span>
+            <strong id="hdr-coins" class="telemetry-coins-val num">¥ 2,000</strong>
+          </div>
+        </div>
+
+        <div class="telemetry-item telemetry-controls">
+          <button id="btn-stamina-toggle" class="hdr-chip-btn is-on" type="button" title="切换比赛与训练的体力损耗模块">体能系统：开</button>
+          <button id="btn-reset-save" class="hdr-chip-btn" type="button" title="重置存档并重新开档">重置存档</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- =================================================================== -->
+    <!-- BROADCAST MATCH HEADER (Visible ONLY when data-view="match")        -->
+    <!-- =================================================================== -->
+    <header id="match-header" class="match-header" hidden>
+      <div class="match-header-left">
+        <button id="btn-match-back" class="btn-ghost btn-back" type="button">
+          <svg width="15" height="15" aria-hidden="true"><use href="#icon-back"></use></svg>
+          <span id="match-round-label">乙级第 7 轮</span>
+        </button>
+        <div class="header-divider" aria-hidden="true"></div>
+        <div class="speed-group" role="group" aria-label="比赛播放倍速">
+          <button class="speed-btn num" data-speed="1" type="button">1×</button>
+          <button class="speed-btn num is-active" data-speed="2" type="button">2×</button>
+          <button class="speed-btn num" data-speed="4" type="button">4×</button>
+          <button id="btn-match-pause" class="speed-btn" data-action="pause" type="button">暂停</button>
+          <button id="btn-match-finish" class="speed-btn speed-btn--accent" type="button">踢完本场</button>
+        </div>
+      </div>
+
+      <div class="broadcast-bug" aria-label="实时比分牌">
+        <div class="bug-team bug-team--home">
+          <svg class="bug-crest" width="28" height="32" aria-hidden="true"><use href="#icon-crest-home"></use></svg>
+          <div class="bug-team-text">
+            <div id="bug-home-name" class="bug-name">晨星联 FC</div>
+            <div id="bug-home-form" class="bug-form">阵型 1-2-1 菱形</div>
+          </div>
+        </div>
+
+        <div class="bug-core">
+          <span id="bug-score-home" class="bug-score num-condensed">2</span>
+          <div class="bug-clock-wrap">
+            <div class="bug-clock-row">
+              <span class="live-dot" aria-hidden="true"></span>
+              <span id="bug-clock" class="bug-clock num">67:24</span>
+            </div>
+            <div id="bug-half" class="bug-half">下半场</div>
+          </div>
+          <span id="bug-score-away" class="bug-score num-condensed">1</span>
+        </div>
+
+        <div class="bug-team bug-team--away">
+          <div class="bug-team-text">
+            <div id="bug-away-name" class="bug-name">铁锤竞技</div>
+            <div id="bug-away-form" class="bug-form">阵型 2-2 双核</div>
+          </div>
+          <svg class="bug-crest" width="28" height="32" aria-hidden="true"><use href="#icon-crest-away"></use></svg>
+        </div>
+      </div>
+
+      <div class="match-header-stats">
+        <div class="mh-stat">
+          <span class="telemetry-label">控球率</span>
+          <strong id="mh-poss" class="num">54% : 46%</strong>
+        </div>
+        <div class="header-divider" aria-hidden="true"></div>
+        <div class="mh-stat">
+          <span class="telemetry-label">射正</span>
+          <strong id="mh-shots" class="num">6 : 3</strong>
+        </div>
+        <div class="header-divider" aria-hidden="true"></div>
+        <div class="mh-stat">
+          <span class="telemetry-label">边路推进</span>
+          <strong id="mh-flank" class="num text-accent">64%</strong>
+        </div>
+      </div>
+    </header>
+
+    <!-- =================================================================== -->
+    <!-- MAIN WORKSPACE VIEWS                                                -->
+    <!-- =================================================================== -->
+    <main class="workspace">
+      <!-- 1. TRAINING GROUND VIEW (Primary Focus — 3-column Operate Layout) -->
+      <section id="view-training" class="view view-training is-active" aria-label="训练场">
+        <!-- Left Panel: Explicit Pair Dock + Hairline Squad Roster -->
+        <aside class="panel training-roster-panel">
+          <div id="training-pair-dock" class="pair-dock">
+            <div class="panel-head">
+              <h2 class="panel-title">参训搭档</h2>
+              <span id="pair-slot-badge" class="text-gold num fw-700">已选 2 / 2</span>
+            </div>
+            <div id="pair-slots" class="pair-slots"></div>
+            <div id="pair-chem-strip" class="pair-chem-strip"></div>
+          </div>
+
+          <div class="panel-sep"></div>
+
+          <div class="roster-scroll">
+            <div class="roster-section-head">
+              <span>首发阵容 · 5v5</span>
+              <span id="roster-col-label">决策流派 / 体力</span>
+            </div>
+            <div id="training-starters-list" class="roster-list"></div>
+
+            <div class="panel-sep panel-sep--inset"></div>
+
+            <div class="roster-section-head">
+              <span>替补席</span>
+            </div>
+            <div id="training-bench-list" class="roster-list"></div>
+          </div>
+
+          <div id="training-roster-hint" class="panel-foot-hint">
+            点击上方 × 移出搭档，再点选名单替换
+          </div>
+        </aside>
+
+        <!-- Center Hero Stage: 3 Venues + 2v2/5v5 Tactical Pitch Canvas -->
+        <section class="panel training-stage-panel">
+          <div class="venue-bar" role="tablist" aria-label="训练场地切换">
+            <button class="venue-tab" role="tab" aria-selected="false" data-venue="solo" type="button">
+              <span class="venue-title">个人专项场</span>
+              <span class="venue-sub">单项能力与球风打磨</span>
+            </button>
+            <button class="venue-tab is-active" role="tab" aria-selected="true" data-venue="pair" type="button">
+              <span class="venue-title">双人配合场</span>
+              <span class="venue-sub">2v2 + 门将 默契演练</span>
+            </button>
+            <button class="venue-tab" role="tab" aria-selected="false" data-venue="team" type="button">
+              <span class="venue-title">全队合练场</span>
+              <span class="venue-sub">5v5 阵型熟练度</span>
+            </button>
+          </div>
+
+          <div class="drill-bar">
+            <div class="drill-bar-left">
+              <h2 id="drill-title" class="drill-title">边锋内切 · 肋部斜塞</h2>
+              <span id="drill-goal" class="drill-goal">8 秒内配合破门检验</span>
+            </div>
+            <div id="drill-mode-pill" class="state-pill">
+              <span class="state-dot state-dot--gold" aria-hidden="true"></span>
+              <span id="drill-mode-text">战术预演 · 不消耗槽位</span>
+            </div>
+          </div>
+
+          <div class="pitch-canvas-wrap pitch-canvas-wrap--training">
+            <canvas id="training-pitch-canvas" class="pitch-canvas"></canvas>
+            <div id="training-pitch-time" class="pitch-hud-chip pitch-hud-chip--tr num">预演 02.8s / 08.0s</div>
+            <div id="training-pitch-legend" class="pitch-legend">
+              <span class="legend-item"><i class="legend-line legend-line--pass"></i>直塞</span>
+              <span class="legend-item"><i class="legend-line legend-line--run"></i>前插</span>
+              <span class="legend-item"><i class="legend-line legend-line--shot"></i>射门</span>
+              <span class="legend-item"><i class="legend-dot legend-dot--def"></i>陪练防守</span>
+            </div>
+          </div>
+
+          <div class="playback-strip">
+            <button id="btn-drill-play" class="icon-circle-btn" type="button" aria-label="播放或暂停演练">
+              <svg width="14" height="14" aria-hidden="true"><use href="#icon-play"></use></svg>
+            </button>
+
+            <div class="scrubber-wrap">
+              <div class="scrubber-track" id="drill-scrubber-track">
+                <div class="scrubber-fill" id="drill-scrubber-fill" style="width: 35%"></div>
+                <span class="scrubber-thumb" id="drill-scrubber-thumb" style="left: 35%"></span>
+              </div>
+              <div id="drill-scrubber-markers" class="scrubber-markers">
+                <span class="is-active" style="left: 35%">直塞出手 2.8s</span>
+                <span style="left: 62%">接球 5.0s</span>
+                <span style="left: 80%">射门 6.4s</span>
+              </div>
+            </div>
+
+            <div class="speed-pill-group" role="group" aria-label="预演倍速">
+              <button class="seg-speed num" data-drill-speed="1" type="button">1×</button>
+              <button class="seg-speed num is-active" data-drill-speed="2" type="button">2×</button>
+              <button class="seg-speed num" data-drill-speed="4" type="button">4×</button>
+            </div>
+          </div>
+
+          <div class="panel-sep panel-sep--inset"></div>
+
+          <div id="training-rationale" class="rationale-strip">
+            <div class="rationale-row">
+              <span class="rationale-label">下轮对位价值</span>
+              <span id="rationale-matchup" class="rationale-text">铁锤竞技 2-2 两线间空当较大，适合边锋内切斜塞打身后</span>
+            </div>
+            <div class="rationale-row">
+              <span class="rationale-label">流派协同特征</span>
+              <span id="rationale-species" class="rationale-text text-sec">演化 CMA 精准直塞 × 元胞 NCA 局部空当嗅觉 · 仅以破门结算</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Inspector Panel: Zero-Sum Radar + 4D Playstyle + Outcome & CTA -->
+        <aside class="panel training-inspector-panel">
+          <div id="inspector-player-tabs" class="inspector-tabs" role="tablist"></div>
+
+          <div class="inspector-section">
+            <div class="section-head">
+              <h3 class="section-title">六维能力画像</h3>
+              <span id="inspector-budget" class="section-meta">爆发型边锋 · 属性预算 <strong class="num text-ink">380/380</strong></span>
+            </div>
+            <div id="training-radar-mount" class="radar-mount"></div>
+            <div id="training-radar-synergy" class="radar-synergy"></div>
+          </div>
+
+          <div class="panel-sep panel-sep--inset"></div>
+
+          <div class="inspector-section">
+            <div class="section-head">
+              <h3 class="section-title">四维球风倾向</h3>
+              <span class="playstyle-legend">
+                <i class="dot-hollow" aria-hidden="true"></i>当前
+                <i class="dot-solid" aria-hidden="true"></i><span class="text-accent">特训预计</span>
+              </span>
+            </div>
+            <div id="training-playstyle-mount" class="playstyle-mount"></div>
+          </div>
+
+          <div class="panel-sep panel-sep--inset"></div>
+
+          <div class="inspector-section inspector-decision">
+            <div class="section-head">
+              <h3 class="section-title">训练预期收益</h3>
+              <span id="outcome-chem-delta" class="text-gold fw-700 num">默契 Lv.2 → Lv.3</span>
+            </div>
+            <div id="training-outcome-box" class="outcome-box"></div>
+            <div id="training-fitness-line" class="fitness-tradeoff"></div>
+
+            <button id="btn-start-training" class="btn-primary-cta" type="button">
+              <svg width="14" height="14" aria-hidden="true"><use href="#icon-play"></use></svg>
+              <span id="btn-start-training-label">开始双人特训 · 消耗 1 槽位</span>
+            </button>
+            <div id="training-cta-footnote" class="cta-footnote">执行后本周剩余训练槽：1 / 2</div>
+          </div>
+        </aside>
+      </section>
+
+      <!-- 2. MATCH DAY VIEW (Broadcast Pitch + Timeline + Slim Touchline Dock) -->
+      <section id="view-match" class="view view-match" hidden aria-label="比赛日">
+        <div class="match-upper">
+          <div class="panel match-pitch-panel">
+            <canvas id="match-pitch-canvas" class="pitch-canvas"></canvas>
+
+            <div id="match-active-shout-hud" class="pitch-hud-chip pitch-hud-chip--tl is-accent" hidden>
+              <span class="live-dot" aria-hidden="true"></span>
+              <span id="hud-shout-name">边中结合生效</span>
+              <span id="hud-shout-timer" class="num text-accent">剩余 15s</span>
+            </div>
+
+            <div class="pitch-mode-toggle" role="tablist" aria-label="比赛画面视角">
+              <button class="mode-btn" role="tab" aria-selected="false" data-pitch-mode="live" type="button">直播</button>
+              <button class="mode-btn is-active" role="tab" aria-selected="true" data-pitch-mode="tactical" type="button">战术</button>
+              <button class="mode-btn" role="tab" aria-selected="false" data-pitch-mode="replay" type="button">回放</button>
+            </div>
+
+            <div id="match-goal-overlay" class="goal-overlay" hidden></div>
+            <div id="match-settlement-overlay" class="settlement-overlay" hidden></div>
+          </div>
+
+          <aside class="panel match-timeline-panel">
+            <div class="panel-head">
+              <h2 class="panel-title">比赛实况</h2>
+              <span id="timeline-minute-meta" class="text-muted">下半场 · 第 67 分钟</span>
+            </div>
+            <div class="panel-sep"></div>
+            <div id="match-timeline-list" class="timeline-list"></div>
+            <div class="panel-sep"></div>
+            <div class="match-digest">
+              <h3 class="section-title">临场态势与流派表现</h3>
+              <div id="match-species-digest" class="digest-rows"></div>
+            </div>
+          </aside>
+        </div>
+
+        <footer class="panel touchline-dock" aria-label="场边指挥台">
+          <!-- Dock 1: Formations -->
+          <div class="dock-section dock-formations">
+            <div class="dock-head">
+              <h3 class="dock-title">实时阵型</h3>
+              <span id="dock-current-formation" class="text-sec">当前 1-2-1 菱形</span>
+            </div>
+            <div id="dock-formation-grid" class="formation-grid"></div>
+          </div>
+
+          <div class="dock-divider" aria-hidden="true"></div>
+
+          <!-- Dock 2: 3 Touchline Shouts -->
+          <div class="dock-section dock-shouts">
+            <div class="dock-head">
+              <h3 class="dock-title">场边指令</h3>
+              <span class="text-muted">生效 15 秒 · 冷却 20 秒</span>
+            </div>
+            <div id="dock-shout-grid" class="shout-grid"></div>
+          </div>
+
+          <div class="dock-divider" aria-hidden="true"></div>
+
+          <!-- Dock 3: Live Substitutions -->
+          <div class="dock-section dock-subs">
+            <div class="dock-head">
+              <div class="dock-sub-target">
+                <h3 class="dock-title">换人席</h3>
+                <div id="sub-selected-chip" class="sub-target-chip">
+                  <span id="sub-target-text">已选换下：陆远 ST</span>
+                  <button id="btn-clear-sub-target" class="chip-close" type="button" aria-label="取消选中换下球员">
+                    <svg width="11" height="11" aria-hidden="true"><use href="#icon-close"></use></svg>
+                  </button>
+                </div>
+                <span class="sub-hint">点场上球员切换</span>
+              </div>
+              <span class="text-sec">剩余 <strong id="sub-remaining-count" class="num text-ink">2/3</strong></span>
+            </div>
+            <div id="dock-sub-list" class="sub-list"></div>
+          </div>
+        </footer>
+      </section>
+
+      <!-- 3. SQUAD & TACTICS VIEW -->
+      <section id="view-squad" class="view view-squad" hidden aria-label="阵容战术">
+        <div class="panel squad-main-panel">
+          <div class="panel-head">
+            <h2 class="panel-title">阵型与首发编排</h2>
+            <div id="squad-formation-pills" class="pill-tabs"></div>
+          </div>
+          <div class="panel-sep"></div>
+          <div id="squad-board-mount" class="squad-board-mount"></div>
+        </div>
+        <aside class="panel squad-inspector-panel">
+          <div class="panel-head">
+            <h2 class="panel-title">球员档案与设置</h2>
+            <label class="toggle-inline">
+              <input id="toggle-stamina-module" type="checkbox" checked />
+              <span>启用体力损耗模块</span>
+            </label>
+          </div>
+          <div class="panel-sep"></div>
+          <div id="squad-inspector-mount" class="squad-inspector-mount"></div>
+        </aside>
+      </section>
+
+      <!-- 4. TRANSFER MARKET VIEW -->
+      <section id="view-market" class="view view-market" hidden aria-label="转会市场">
+        <div class="panel market-panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">转会市场与球探试训</h2>
+              <span class="text-muted">每周刷新 5 名偏科球员（4 外场 + 1 门将）· 支持跨算法流派引援与 15 秒实测</span>
+            </div>
+            <div class="market-actions">
+              <button id="btn-market-reroll" class="btn-secondary" type="button">刷新名单 · ¥100</button>
+            </div>
+          </div>
+          <div class="panel-sep"></div>
+          <div id="market-trial-stage" class="trial-stage" hidden></div>
+          <div id="market-listings-mount" class="market-grid"></div>
+          <div class="panel-sep"></div>
+          <div class="market-sell-section">
+            <div class="panel-head">
+              <h3 class="section-title">队内球员出售（按合同价 65% 回收 · 需保留至少 5 人含 1 门将）</h3>
+              <span id="market-wage-summary" class="text-muted">本周薪资支出：¥0</span>
+            </div>
+            <div id="market-sell-mount" class="sell-strip"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. LEAGUE & CROSS-ALGORITHM ARENA VIEW -->
+      <section id="view-league" class="view view-league" hidden aria-label="联赛与算法流派榜">
+        <div class="panel league-table-panel">
+          <div class="panel-head">
+            <div>
+              <h2 id="league-title" class="panel-title">业余乙级联赛积分榜</h2>
+              <span id="league-season-meta" class="text-muted">第 1 赛季 · 14 轮双循环</span>
+            </div>
+            <div id="league-head-actions"></div>
+          </div>
+          <div class="panel-sep"></div>
+          <div id="league-standings-mount" class="table-wrap"></div>
+          <div class="panel-sep"></div>
+          <div id="league-fixtures-mount" class="fixtures-wrap"></div>
+        </div>
+
+        <aside class="panel arena-telemetry-panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">跨算法流派竞技场</h2>
+              <span class="text-muted">同一 60Hz 物理引擎公平实测</span>
+            </div>
+          </div>
+          <div class="panel-sep"></div>
+          <div id="arena-exhibition-launcher" class="arena-launcher"></div>
+          <div class="panel-sep"></div>
+          <div id="arena-species-mount" class="species-telemetry-wrap"></div>
+        </aside>
+      </section>
+    </main>
+
+    <!-- Lightweight Non-Blocking Toast Container -->
+    <div id="toast-root" class="toast-root" aria-live="polite"></div>
+  </div>
+
+  <script type="module" src="./bundle.js"></script>
+</body>
+</html>
