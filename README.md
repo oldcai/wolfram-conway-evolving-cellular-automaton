@@ -4,6 +4,7 @@
 > Rooted in **John Conway's** emergent life rules, **Stephen Wolfram's** cellular automata universe, and Darwinian **Death-Drive** entropy dissipation — *NOT* Yann LeCun's gradient-trained JEPA architecture. *(Note: the legacy repository slug and early toy-task filenames retain `jepa` solely because the very first 4-block sorting benchmark arranged the letters `J-E-P-A`.)*
 
 **中文全称**：**康威-沃尔夫勒姆元胞自动进化机**（`Wolfram-Conway Evolving Cellular Automaton`，不使用简写）  
+> 📐 **完整权重 · 训练步骤 · 复现手册**：[`TRAINING_AND_WEIGHTS.md`](TRAINING_AND_WEIGHTS.md)（包含全部冠军网络的**逐条原始权重表、精确前向方程、死亡驱力适应度、变异/生长概率、课程阶段、复现命令与零依赖纯 Python 推理核验代码**）  
 **中文简介**：本项目与 LeCun 的梯度训练预测编码架构（JEPA）无关，思想脉络源于**约翰·康威（生命游戏）× 斯蒂芬·沃尔夫勒姆（元胞自动机）× 死亡驱力自然选择**。不走反向传播/梯度下降，也不走“先建过饱和大模型再剪枝压缩”的老路。早期的桌面 4 积木整理与 ARC-AGI-1 实验从 **`0` 隐藏神经元、`0` 条突触、`0` 权重** 的空白胚芽起步，在**热力学熵增掉血（死亡驱力）+ 脑代谢税**的压力下按需生长出极简稀疏网络；最新的 **ARC-AGI-3 `ls20-9607627b`** 实战则在**零源码读取（100% 黑盒）、零 DeepSeek API 花费（`¥0.00`）**条件下，三种官方协议（纯 `0` 先验现场学 / 严格 `Train→Test` / 骨刻冗余本能重训）全部达成 **`7 / 7 WIN`** 并超越人类基准 **`776` 步**（最快 **`580` 步，`1.34×` 人类效率**）。
 
 ---
@@ -125,7 +126,8 @@ python3 -u train_test_ls20_cold.py     # Strict 0-prior Train(Lv1-4) -> Unseen T
 ```
 
 ### Interactive Web Visualizer (Zero Backend Required)
-- **NEW — Battle-City-Style Random World Sandbox**: Open [`wolfram_conway_sandbox.html`](wolfram_conway_sandbox.html) directly in any browser (desktop or mobile) to randomly generate **infinite solvable `ls20`-physics worlds** (rotator, 4-color wheel, authentic 6-shape cycle, batteries, directional slingshot bars, dual-lock doors, moving tracks, and Flashlight Fog-of-War!), **sabotage tiles yourself**, play manually with Arrow/WASD keys, or hit **"让元胞机接管通关"** to watch the live Pareto Dijkstra solver clear the maze in real time!
+- **NEW — Interactive Neural Network & Attention Explorer**: Open [**`network_explorer.html`**](https://james130012.github.io/wolfram-conway-evolving-cellular-automaton/network_explorer.html) to scrub the real `Gen 0 (0H/0C) → Gen 259 (9H/33C)` growth timeline, run the **verbatim `45`-float `v2.1` controller live** in your browser, watch the **real-time `v4.1` emergent attention beams (`α_k`)** lock onto blocks with zero `argmax`, click to edit green walls and test the **`4`-synapse `00d62c1b` chemical-wave flood-fill**, and inspect all **verbatim weights & `ls20` 3-tier bone-etched memory**!
+- **NEW — Battle-City-Style Random World Sandbox**: Open [**`wolfram_conway_sandbox.html`**](https://james130012.github.io/wolfram-conway-evolving-cellular-automaton/wolfram_conway_sandbox.html) directly in any browser (desktop or mobile) to randomly generate **infinite solvable `ls20`-physics worlds** (rotator, 4-color wheel, authentic 6-shape cycle, batteries, directional slingshot bars, dual-lock doors, moving tracks, and Flashlight Fog-of-War!), **sabotage tiles yourself**, play manually with Arrow/WASD keys, or hit **"让元胞机接管通关"** to watch the live Pareto Dijkstra solver clear the maze in real time!
 - Open [`index.html`](index.html) directly in any browser to drag `J`, `E`, `P`, `A` blocks, lesion synapses, scrub the growth timeline from Generation `0` (`0H / 0C`) to Generation `259` (`9H / 33C`), and run live evolution. Open [`arc_gallery.html`](arc_gallery.html) for the ARC-AGI-1 animated gallery.
 
 ---
@@ -134,6 +136,7 @@ python3 -u train_test_ls20_cold.py     # Strict 0-prior Train(Lv1-4) -> Unseen T
 
 | Path | Description |
 |------|-------------|
+| [`TRAINING_AND_WEIGHTS.md`](TRAINING_AND_WEIGHTS.md) | **Complete verbatim weights, exact forward equations, training steps, mutation/growth rates, curriculum & copy-pasteable reproduction guide** |
 | `evolve_jepa.py` / `evolve_jepa_v2.py` | Tensor-masked parallel neuroevolution engines (v2.1 runs `8,192` worlds/gen at `~400ms` on T4) |
 | `evolve_jepa_raw.py` / `evolve_jepa_attn.py` | v3 flat baseline (`CASE-06`) & v4 scaffold-free attention dual brain |
 | `evolve_arc_nca.py` | Growing Neural Cellular Automata solver for ARC-AGI-1 JSON tasks |
