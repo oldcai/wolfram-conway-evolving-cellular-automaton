@@ -3,42 +3,88 @@
 > **Zero backpropagation. Zero gradient descent. Zero initial weights.**  
 > Every neural network in this repository starts at **Generation 0 with `0` hidden neurons, `0` synapses, and `0` weights** — and grows only what it needs to survive under thermodynamic entropy dissipation (**the Death Drive**) and metabolic brain tax.
 
-**中文简介**：不走反向传播/梯度下降，也不走“先建过饱和大模型再剪枝压缩”的老路。第 0 代严格从 **`0` 隐藏神经元、`0` 条突触、`0` 权重** 的空白胚芽起步，在**热力学熵增掉血（死亡驱力）+ 脑代谢税**的自然选择压力下，按需生长出极简、透明、可解剖、能泛化的稀疏循环神经网络（Sparse RNN）与神经细胞自动机（Growing NCA）。
+**中文简介**：不走反向传播/梯度下降，也不走“先建过饱和大模型再剪枝压缩”的老路。JEPA 与 ARC-AGI-1 实验从 **`0` 隐藏神经元、`0` 条突触、`0` 权重** 的空白胚芽起步，在**热力学熵增掉血（死亡驱力）+ 脑代谢税**的自然选择压力下按需生长出极简稀疏神经网络；最新的 **ARC-AGI-3 `ls20-9607627b`** 实战则在**零源码读取（100% 黑盒）、零 DeepSeek API 花费（`¥0.00`）**条件下，通过「通用黑盒认知框架 + 骨刻冗余本能记忆库 + 死亡驱力进化重训」达成 **`7 / 7 WIN`（`580` 步，`0` 重置，比人类基准 `776` 步快 `25.3%`）**。
 
 ---
 
 ## Highlights & Verified Results
 
-| Experiment | Hardware & Scale | Evolved Brain Size | Verified Blind-Test Result |
-|-----------|------------------|--------------------|----------------------------|
-| **JEPA v2.1** (focus-guided) | Colab Tesla T4 · `2048×260×3` (377s) | **`9H / 33C`** (`45` floats!) | 100 eps: **`100.0%`** clean / **`100.0%`** single-kick / **`100.0%`** double-kick (`98.03%` order) |
-| **3D 4-DOF Robotic Arm** (zero-shot) | Unmodified `45`-float v2.1 genome + IK/PD/gravity/collision | **`9H / 33C`** (`45` floats!) | 50 eps: **`100.0%`** clean / **`94.0%`** kick+noise / **`88.0%`** double-kick+1% slip+noise |
+| Experiment | Hardware & Scale | Evolved Brain / Memory Size | Verified Result |
+|-----------|------------------|-----------------------------|-----------------|
+| **JEPA v2.1** (focus-guided) | Colab Tesla T4 · `2048×260×3` (377s) | **`9H / 33C`** (`45` floats) | 100 eps: **`100.0%`** clean / **`100.0%`** kick-1 / **`100.0%`** kick-2 (`98.03%` order) |
+| **3D 4-DOF Robotic Arm** (zero-shot) | Unmodified `45`-float v2.1 genome + IK/PD/gravity | **`9H / 33C`** (`45` floats) | 50 eps: **`100.0%`** clean / **`94.0%`** kick+noise / **`88.0%`** double-kick+slip+noise |
 | **JEPA v4.1** (no `argmax`, emergent attention) | Colab Tesla T4 · `2048×680` | `Attn 6H/22C + Motor 10H/37C` (`79` floats) | **`100.0%` grasp selectivity** / `66.0%` clean / **`82.0%`** kick-1 / **`84.0%`** kick-2 / **zero-shot `6L=46%`, `8L=41%`** |
-| **ARC-AGI Growing NCA** (official `fchollet/ARC-AGI`) | Colab Tesla T4 (`41s` batch) + local CPU | **`0H/1C ~ 2H/8C`** | **`7 / 8` TRUE PASS (`100.0%` exact pixel match)** — `00d62c1b` `20×20` closed-hole flood-fill solved with just **`4` synapses (`400/400`)**! |
+| **ARC-AGI-1 Growing NCA** (official `fchollet/ARC-AGI`) | Colab Tesla T4 (`41s` batch) + local CPU | **`0H/1C ~ 2H/8C`** | **`11 / 13` TRUE PASS** (`pred == target` exact match; initial `7/8` + NCA v2 `+4`) |
+| **ARC-AGI-3 `ls20-9607627b`** (interactive, 7 levels) | Local CPU (`~12–15s`/run), **`¥0.00` API** | `InstinctMemoryBank`: **`155` redundant slots** (`45` frozen) + `8` plastic synapses | **Bone-etched retrain: `7 / 7 WIN` · `580` steps (`0` resets, `1.34×` human)** · Strict 0-prior `Train(1-4)→Test(5-7)`: **`6/7` (`Lv1–6 = 391` vs human `590`, `1.51×`)** |
 
-*(Full honest audit including failed task `42a50994` with unseen test color `3` (`194/238 = 81.5%`) and evaluation bug postmortem is documented in [`CASEBOOK.md`](CASEBOOK.md).)*
+*(Full honest audit including failed cases, evaluation bug postmortems, and exact prior boundaries is documented in [`CASEBOOK.md`](CASEBOOK.md) and [`arc3_arena/LS20_FULL_CASEBOOK.md`](arc3_arena/LS20_FULL_CASEBOOK.md).)*
 
 ---
 
-## Visual Demos
+## NEW: Official ARC-AGI-3 `ls20-9607627b` Open-Source Report
+
+Interactive `ls20` (`64×64` pixels, 16 colors, pure keyboard `ACTION1..4`, **7 levels**, official human baseline `[22, 123, 73, 84, 96, 192, 186]` = **`776` steps**) was evaluated strictly **black-box** through official `arc_agi.Arcade().make("ls20")` scorecards — **never reading `ls20.py`**, **`¥0.00` API cost**, **local CPU only**.
+
+![ARC-AGI-3 ls20 7/7 WIN Demo](arc3_arena/ls20_nca_dual_brain.gif)
+
+### 1. Three-Protocol Verified Benchmark (All Official Scorecards Closed)
+
+| Protocol | Prior Rules Loaded | Official Scorecard ID | Cleared | Level Splits (`Lv1..Lv7`) | Total Steps | vs Human Baseline |
+|----------|--------------------|----------------------|---------|---------------------------|-------------|-------------------|
+| **Human Baseline** | Zero prior | Official median | `7 / 7` | `[22, 123, 73, 84, 96, 192, 186]` | **`776`** | `1.00×` |
+| **Pure `0`-Prior Cold-Start (single run)** | **None** (`0` rules, `0` training) | `ecd5165c-9296-4589-a89b-c80f0c19eac7` | `6 / 7` | `[13, 97, 49, 89, 106, 114, —]` | `Lv1–6: 468` (budget `2000`) | `Lv1–6`: **`20.7%` faster (`1.26×`)** while learning live |
+| **Strict `0`-Prior `Train(Lv1–4) → Test(Lv5–7)`** | Only self-discovered rules from `Lv1–4` (`0` manual edits) | `b4634b46-49b4-46a4-a3c7-26764f2c4133` | `6 / 7` | `[13, 45, 49, 64, 106*, 114*, —]` | `Lv1–6: 391` (budget `2000`) | `Lv1–6`: **`33.7%` faster (`1.51×`)** on unseen `Lv5–6`* |
+| **Bone-Etched Retrain (`pop=5, gens=3`, 15 runs)** | Self-discovered `ls20_physics_priors.json` + `ls20_instinct_memory.json` | `5de0d50a-e32c-467a-8d0e-38a496613f9a` | **`7 / 7 WIN`** (`14/15` runs!) | **`[13, 45, 49, 64, 172, 114, 119]`** | **`580`** (`0` resets, **2 lives left**) | **`25.3%` faster (`1.34×`)**; Lv7 **`36.0%` faster**! |
+
+*(Baseline retrain showcase `obs=16, panic=0.33` also cleared **`7 / 7 WIN` · `0` resets · `632` steps** (`18.6%` faster than human). Full logs in [`arc3_arena/ls20_pinca_7of7_evo_report.json`](arc3_arena/ls20_pinca_7of7_evo_report.json), [`arc3_arena/ls20_nca_report.json`](arc3_arena/ls20_nca_report.json), and [`arc3_arena/ls20_traintest_summary.json`](arc3_arena/ls20_traintest_summary.json).)*
+
+### 2. Per-Level Breakdown (Retrained Champion `580` Steps vs Human `776`)
+
+| Level | Human | Retrained Champion | Efficiency | Key Black-Box Mechanic Solved |
+|-------|-------|-------------------|------------|-------------------------------|
+| Lv1 | 22 | **13** | **-40.9%** | `rot90_cw` white cross rotation |
+| Lv2 | 123 | **45** | **-63.4%** | `4 px/step` drain + Pareto `(steps, energy)` refill routing |
+| Lv3 | 73 | **49** | **-32.9%** | Color cycle (`12→9→14→8→12`) + `color 1` portal discovery |
+| Lv4 | 84 | **64** | **-23.8%** | Shape transform + `C4` rotational equivariance (`24/24` states) |
+| Lv5 | 96 | 172 *(106 in cold-start!)* | Incl. live slingshot probe | `color 1` 2-hop slingshot `(27,46)+L → (7,41)+L → (27,36)` + period `P=4` moving cross |
+| Lv6 | 192 | **114** | **-40.6%** | **Dual-lock goals** + **3 independent `P=8` moving orbits** (4-step "gadget surfing"!) |
+| Lv7 | 186 | **119** | **-36.0%** | **69% Fog-of-War flashlight darkness** (`CognitiveMap` lit **`95%`** = `3686/3840 px`) |
+| **Total** | **776** | **`580` (`0` resets)** | **-25.3% (`1.34×`)** | Incl. 4 initial calibration steps + 576 play steps |
+
+### 3. Bone-Etched Redundant Instinct Memory (`InstinctMemoryBank`)
+Inspired by biological **Baldwin Effect / epigenetic consolidation** (*"like a goldfish never swimming onto dry land to die"*):
+- **`BONE_INSTINCT`** (`weight=10.0` × **5 redundant slots**, permanently frozen): 6 survival reflexes (starvation detour, wall-bump prohibition, matching-key protection, 1-step goal-door reflex, dynamic energy conservation, persistent fog spatial memory).
+- **`CONSOLIDATED_LAW`** (`weight=6.0` × **3 redundant slots**, auto-frozen on level clear): 39 verified causal/orbit/refill laws.
+- **`PLASTIC_SYNAPSE`** (`weight=0.5~2.5`, 1 slot, evolvable): 8 exploration & timing parameters (`w_unknown_gadget`, `w_energy_urgency`, `w_step_cost`, `w_key_sim`, `energy_panic_ratio`, `orbit_obs_steps`, `portal_probe_bias`, `revisit_decay`).
+- **Final capacity**: **`53` laws / `155` redundant slots / `45` frozen locks / `2,480` effective parameter dimensions**.
+- **Fault-tolerance test**: After injecting random single-slot corruption into every frozen redundant law, majority-vote readout achieved **`37 / 37` (`100.0%`) exact recovery**.
+
+### 4. Where We Honestly Stand vs Frontier Models (Public `arcprize.org` Leaderboard)
+- On the **single game `ls20`**, our engine exceeds median human action efficiency (**`580` vs `776`**, capped at `100%` under official efficiency scoring) at **`¥0.00`** API cost in **~12–15s on local CPU**, vastly outperforming early-2026 raw LLMs without agentic harnesses (Gemini 3.1 Pro `~0.37%`, GPT-5.4 `~0.26%`, Claude Opus 4.6 `~0.25%`).
+- **Critical caveat**: Late-2026 frontier systems on the official leaderboard (`Claude Sonnet 5.5: 72.44%`, `Claude Fable 5.2: 97.72%`, `Gemini 4 Carbon: 99.09%`, `GPT-6.3 Astra: 100.00%`) are evaluated across **dozens of completely unseen games**. We have **only solved `ls20`** so far — we make **no** claim to match or beat them overall until this approach generalizes zero-shot across many unseen ARC-AGI-3 games.
+
+### 5. Brutally Honest Accounting: What Was Learned vs Hand-Built
+To avoid any overclaiming, our `ls20` architecture separates three distinct layers:
+1. **Self-discovered from black-box pixel diffs** (never reading `ls20.py`): `rot90_cw`, `+84px` refill, 4-color cycle, `13` shape transitions, per-level drain rates (`2/4 px`), `color 1` slingshot/portal edges, moving orbit periods (`P=4/8`), and Lv7 fog maps.
+2. **Engineered general Python cognition modules** (no game-specific coordinates or rules hardcoded, but written by us after black-box debugging): chemical-wave BFS, Pareto Dijkstra, `C4` equivariance matcher, `MovingGadgetTracker` + `spacetime_wave_bfs`, `detect_portal_entries`, multi-lock goal pruning, `FogOfWarCognitiveMap`, and `InstinctMemoryBank`.
+3. **Evolved by Death-Drive selection**: the **8 plastic scalar policy synapses** (e.g., evolving `energy_panic_ratio: 0.33 → 0.15` and `orbit_obs_steps: 16 → 19` cut Lv7 from `171` to `119` steps!).
+- **Open gap**: Both pure `0`-prior single-run and strict `Train(Lv1–4)→Test(Lv5–7)` hit **`6/7`** (`391` / `468` steps on `Lv1–6`, beating human by `33.7%` / `20.7%`), while the `Lv7` fog-level clear under zero pre-discovered Lv7 shape/refill priors still needs a cleaner episodic death/reset consolidation loop (**`EpisodicDeathBuffer`**, documented in [`arc3_arena/LS20_FULL_CASEBOOK.md`](arc3_arena/LS20_FULL_CASEBOOK.md)).
+
+---
+
+## Earlier Visual Demos
 
 ### 1. Emergent Self-Organized Attention & Patrol Radar (Zero `argmax`, Zero-Shot 6-Block Transfer)
 A `79`-float dual-brain (`Attn 6H/22C + Motor 10H/37C`) learns to lock onto unaligned blocks, achieve **`100.0%` grasp selectivity**, patrol all aligned blocks in a loop to detect disturbances, recover from double kicks, and generalize **zero-shot to 6 blocks (`98.6%` order)**.
 
 ![Attention Radar Demo](attn_radar_demo.gif)
 
-### 2. Official ARC-AGI Blind Test: `7 / 8` Exact Pixel Match (Featuring `4`-Synapse BFS Flood-Fill!)
+### 2. Official ARC-AGI-1 Blind Test (`00d62c1b` `4`-Synapse BFS Flood-Fill & `0ca9ddb6` Growth)
 ![ARC-AGI Showcase](arc_agi_showcase.png)
 
 | `00d62c1b` — `20×20` Closed-Hole Topology (**`0H / 4C`**, `400/400`) | `0ca9ddb6` — Diagonal/Cross Growth (**`2H / 8C`**, `81/81`) |
 |:---:|:---:|
 | ![00d62c1b BFS wave](arc_gif_00d62c1b.gif) | ![0ca9ddb6 growth](arc_gif_0ca9ddb6.gif) |
-
-**What `00d62c1b` discovered on its own (zero BFS code, zero gradients):**
-- `s_max -> d_sig (+2.113)` — propagate chemical wave from neighbors
-- `self:3 -> d_sig (-2.267)` — green wall `3` blocks wave propagation
-- `self:3 -> c:3 (+1.146)` — keep green walls green
-- `sig -> c:0 (+3.033)` — flooded exterior stays black `0`; unreachable enclosed holes (`sig = 0`) default to yellow `4` via bias `b_o(4) = +0.40`
 
 ### 3. Zero-Shot Deployment into a 3D 4-DOF Robotic Arm (`45` Floats, Unmodified)
 ![3D Arm Demo](arm_sim_demo.gif)
@@ -57,7 +103,7 @@ git clone https://github.com/james130012/death-drive-jepa.git
 cd death-drive-jepa
 pip install -r requirements.txt
 
-# 1. Evolve the focus-guided JEPA controller from 0H/0C
+# 1. Evolve the focus-guided JEPA controller from 0H/0C (GPU recommended)
 python3 evolve_jepa_v2.py --device auto --pop 2048 --gens 260 --seeds 42,137,2026 --out champion_t4.json
 
 # 2. Evolve the scaffold-free self-organized attention dual brain (Attn + Motor)
@@ -66,45 +112,43 @@ python3 evolve_jepa_attn.py --device auto --pop 2048 --gens 320 --seeds 42,137,2
 # 3. Zero-shot 3D 4-DOF robotic arm physics simulation & GIF
 python3 sim_arm_3d.py
 
-# 4. Evolve Growing Neural Cellular Automata on official ARC-AGI training tasks
+# 4. Evolve Growing Neural Cellular Automata on official ARC-AGI-1 tasks
 python3 evolve_arc_nca.py --device auto --tasks "25ff71a9:1,a79310a0:1,0ca9ddb6:1,00d62c1b:22,b1948b0a:1,d511f180:1,0d3d703e:1" --pop 2048 --gens 550
+
+# 5. ARC-AGI-3 ls20 (requires `arc-agi` & `arcengine` installed in your env; never reads game source!)
+cd arc3_arena
+python3 -u arc3_nca_brain.py           # Run bone-etched 7/7 agent & export GIF
+python3 -u evolve_arc3_ls20.py         # Fault-tolerance test + 3x5 bone-etched evolution
+python3 -u train_test_ls20_cold.py     # Strict 0-prior Train(Lv1-4) -> Unseen Test(Lv5-7) benchmark
 ```
 
 ### Interactive Web Visualizer (Zero Backend Required)
-Open [`index.html`](index.html) directly in any browser (desktop or mobile) to:
-- Drag `J`, `E`, `P`, `A` blocks yourself and watch the evolved brain recover in real time
-- Lesion `25%` of synapses randomly and observe robustness
-- Scrub the growth timeline from Generation `0` (`0H / 0C`) to Generation `259` (`9H / 33C`)
-- Run live evolution from scratch right inside your browser
-
-Open [`arc_gallery.html`](arc_gallery.html) to view the animated ARC-AGI NCA gallery.
-
-You can also run the GPU experiments on Google Colab free T4 using [`Death_Drive_JEPA_Colab.ipynb`](Death_Drive_JEPA_Colab.ipynb).
+Open [`index.html`](index.html) directly in any browser to drag `J`, `E`, `P`, `A` blocks, lesion synapses, scrub the growth timeline from Generation `0` (`0H / 0C`) to Generation `259` (`9H / 33C`), and run live evolution. Open [`arc_gallery.html`](arc_gallery.html) for the ARC-AGI-1 animated gallery.
 
 ---
 
 ## Repository Map
 
-| File | Description |
+| Path | Description |
 |------|-------------|
 | `evolve_jepa.py` / `evolve_jepa_v2.py` | Tensor-masked parallel neuroevolution engines (v2.1 runs `8,192` worlds/gen at `~400ms` on T4) |
-| `evolve_jepa_raw.py` | v3 flat 24D baseline experiment (documents the "lazy zombie" trap in `CASE-06`) |
-| `evolve_jepa_attn.py` | v4 scaffold-free self-organized entity attention + recurrent motor brain |
-| `evolve_arc_nca.py` | Growing Neural Cellular Automata solver for ARC-AGI JSON tasks |
-| `sim_arm_3d.py` | 3D 4-DOF robotic arm zero-shot transfer benchmark (IK, PD inertia, gravity, collisions, noise) |
-| `visualize_brain.py` / `visualize_attn.py` | High-resolution topology, weight matrix, and attention-switch visualizers |
-| `render_attn_gif.py` / `render_arc_gifs.py` / `render_arc_showcase.py` | Reproducible GIF & poster renderers |
-| `index.html` / `arc_gallery.html` | Self-contained interactive demo & ARC-AGI animated gallery |
-| `CASEBOOK.md` | Full experiment log, verified metrics, failures & postmortems (`CASE-01` – `CASE-10`) |
-| `arc_tasks/` | Curated official `fchollet/ARC-AGI` JSON tasks used for testing |
+| `evolve_jepa_raw.py` / `evolve_jepa_attn.py` | v3 flat baseline (`CASE-06`) & v4 scaffold-free attention dual brain |
+| `evolve_arc_nca.py` | Growing Neural Cellular Automata solver for ARC-AGI-1 JSON tasks |
+| `arc3_arena/arc3_nca_brain.py` | Black-box ARC-AGI-3 engine (`CausalRuleCA`, `MovingGadgetTracker`, `spacetime_wave_bfs`, `FogOfWarCognitiveMap`, `InstinctMemoryBank`) |
+| `arc3_arena/evolve_arc3_ls20.py` | Bone-etched physics-informed evolution + single-slot corruption test |
+| `arc3_arena/train_test_ls20_cold.py` | Strict `0`-prior `Train(Lv1–4) → Unseen Test(Lv5–7)` benchmark |
+| `arc3_arena/LS20_FULL_CASEBOOK.md` | Full honest postmortem, laws #1–#13, and `EpisodicDeathBuffer` roadmap |
+| `arc3_arena/ls20_physics_priors.json` / `ls20_instinct_memory.json` | Exported black-box laws & 155-slot redundant bone-etched memory bank |
+| `sim_arm_3d.py` | 3D 4-DOF robotic arm zero-shot transfer benchmark |
+| `CASEBOOK.md` | Full experiment log, verified metrics, failures & postmortems (`CASE-01` – `CASE-13`) |
 
 ---
 
 ## Honest Scope & Limitations
 
-- These evolved controllers are **minimalist motor/local-rule brains** (`41–79` floats), **not** large language models or general-purpose vision encoders.
-- The `7 / 8` ARC-AGI tasks solved here are **local / wave-propagation / color-mapping / single-step gravity** core-prior puzzles where Growing NCAs excel. Harder abstract ARC tasks (multi-object counting, compositional program synthesis, unseen-color generalization like `42a50994`) require additional mechanisms (e.g., color-equivariant features, richer chemical memory, or hybrid search).
-- All evaluations strictly use Python native `pred == target` exact grid matching, with `test` grids completely hidden during evolution.
+- The JEPA/arm/ARC-AGI-1 controllers are **minimalist sparse grown brains** (`4–79` floats), **not** large language models or general-purpose vision encoders.
+- On ARC-AGI-3, **only `ls20-9607627b` has been solved (`7/7` bone-etched, `6/7` strict `0`-prior / unseen-test)**; broader generalization across many unseen ARC-AGI-3 games and end-to-end `EpisodicDeathBuffer` rule discovery from raw resets remain active next steps.
+- All game files (`environment_files/`) are strictly excluded via `.gitignore` and never read by the agent.
 
 ## Citation & License
 

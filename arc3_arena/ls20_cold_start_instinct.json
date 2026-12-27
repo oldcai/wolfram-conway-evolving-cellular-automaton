@@ -1,0 +1,958 @@
+{
+  "stats": {
+    "total_laws": 21,
+    "total_redundant_slots": 59,
+    "bone_instincts": 6,
+    "consolidated_laws": 7,
+    "plastic_synapses": 8,
+    "frozen_locked": 13,
+    "effective_param_capacity": 944
+  },
+  "entries": {
+    "INSTINCT_NO_STARVE": {
+      "law_id": "INSTINCT_NO_STARVE",
+      "tier": "BONE_INSTINCT",
+      "weight": 10.0,
+      "redundancy": 5,
+      "frozen": true,
+      "confirmations": 99,
+      "slots": [
+        {
+          "rule": "abort_explore_rush_refill_when_energy_low"
+        },
+        {
+          "rule": "abort_explore_rush_refill_when_energy_low"
+        },
+        {
+          "rule": "abort_explore_rush_refill_when_energy_low"
+        },
+        {
+          "rule": "abort_explore_rush_refill_when_energy_low"
+        },
+        {
+          "rule": "abort_explore_rush_refill_when_energy_low"
+        }
+      ]
+    },
+    "INSTINCT_NO_WALL_LOOP": {
+      "law_id": "INSTINCT_NO_WALL_LOOP",
+      "tier": "BONE_INSTINCT",
+      "weight": 10.0,
+      "redundancy": 5,
+      "frozen": true,
+      "confirmations": 99,
+      "slots": [
+        {
+          "rule": "forbid_known_blocked_edges"
+        },
+        {
+          "rule": "forbid_known_blocked_edges"
+        },
+        {
+          "rule": "forbid_known_blocked_edges"
+        },
+        {
+          "rule": "forbid_known_blocked_edges"
+        },
+        {
+          "rule": "forbid_known_blocked_edges"
+        }
+      ]
+    },
+    "INSTINCT_PROTECT_MATCH_KEY": {
+      "law_id": "INSTINCT_PROTECT_MATCH_KEY",
+      "tier": "BONE_INSTINCT",
+      "weight": 10.0,
+      "redundancy": 5,
+      "frozen": true,
+      "confirmations": 99,
+      "slots": [
+        {
+          "rule": "avoid_kt_gadgets_when_key_matches_goal"
+        },
+        {
+          "rule": "avoid_kt_gadgets_when_key_matches_goal"
+        },
+        {
+          "rule": "avoid_kt_gadgets_when_key_matches_goal"
+        },
+        {
+          "rule": "avoid_kt_gadgets_when_key_matches_goal"
+        },
+        {
+          "rule": "avoid_kt_gadgets_when_key_matches_goal"
+        }
+      ]
+    },
+    "INSTINCT_GOAL_DOOR_REFLEX": {
+      "law_id": "INSTINCT_GOAL_DOOR_REFLEX",
+      "tier": "BONE_INSTINCT",
+      "weight": 10.0,
+      "redundancy": 5,
+      "frozen": true,
+      "confirmations": 99,
+      "slots": [
+        {
+          "rule": "step_straight_into_adjacent_matching_goal"
+        },
+        {
+          "rule": "step_straight_into_adjacent_matching_goal"
+        },
+        {
+          "rule": "step_straight_into_adjacent_matching_goal"
+        },
+        {
+          "rule": "step_straight_into_adjacent_matching_goal"
+        },
+        {
+          "rule": "step_straight_into_adjacent_matching_goal"
+        }
+      ]
+    },
+    "INSTINCT_ENERGY_CONSERVATION": {
+      "law_id": "INSTINCT_ENERGY_CONSERVATION",
+      "tier": "BONE_INSTINCT",
+      "weight": 10.0,
+      "redundancy": 5,
+      "frozen": true,
+      "confirmations": 99,
+      "slots": [
+        {
+          "rule": "dynamically_learn_step_e_cost_pareto_plan"
+        },
+        {
+          "rule": "dynamically_learn_step_e_cost_pareto_plan"
+        },
+        {
+          "rule": "dynamically_learn_step_e_cost_pareto_plan"
+        },
+        {
+          "rule": "dynamically_learn_step_e_cost_pareto_plan"
+        },
+        {
+          "rule": "dynamically_learn_step_e_cost_pareto_plan"
+        }
+      ]
+    },
+    "INSTINCT_SPATIAL_FOG_MEMORY": {
+      "law_id": "INSTINCT_SPATIAL_FOG_MEMORY",
+      "tier": "BONE_INSTINCT",
+      "weight": 10.0,
+      "redundancy": 5,
+      "frozen": true,
+      "confirmations": 99,
+      "slots": [
+        {
+          "rule": "persist_lit_cognitive_map_across_deaths"
+        },
+        {
+          "rule": "persist_lit_cognitive_map_across_deaths"
+        },
+        {
+          "rule": "persist_lit_cognitive_map_across_deaths"
+        },
+        {
+          "rule": "persist_lit_cognitive_map_across_deaths"
+        },
+        {
+          "rule": "persist_lit_cognitive_map_across_deaths"
+        }
+      ]
+    },
+    "PLASTIC_w_unknown_gadget": {
+      "law_id": "PLASTIC_w_unknown_gadget",
+      "tier": "PLASTIC_SYNAPSE",
+      "weight": 1.0,
+      "redundancy": 1,
+      "frozen": false,
+      "confirmations": 1,
+      "slots": [
+        {
+          "value": 2.0
+        }
+      ]
+    },
+    "PLASTIC_w_energy_urgency": {
+      "law_id": "PLASTIC_w_energy_urgency",
+      "tier": "PLASTIC_SYNAPSE",
+      "weight": 1.0,
+      "redundancy": 1,
+      "frozen": false,
+      "confirmations": 1,
+      "slots": [
+        {
+          "value": 2.0
+        }
+      ]
+    },
+    "PLASTIC_w_step_cost": {
+      "law_id": "PLASTIC_w_step_cost",
+      "tier": "PLASTIC_SYNAPSE",
+      "weight": 1.0,
+      "redundancy": 1,
+      "frozen": false,
+      "confirmations": 1,
+      "slots": [
+        {
+          "value": 0.08
+        }
+      ]
+    },
+    "PLASTIC_w_key_sim": {
+      "law_id": "PLASTIC_w_key_sim",
+      "tier": "PLASTIC_SYNAPSE",
+      "weight": 1.0,
+      "redundancy": 1,
+      "frozen": false,
+      "confirmations": 1,
+      "slots": [
+        {
+          "value": 1.2
+        }
+      ]
+    },
+    "PLASTIC_energy_panic_ratio": {
+      "law_id": "PLASTIC_energy_panic_ratio",
+      "tier": "PLASTIC_SYNAPSE",
+      "weight": 1.0,
+      "redundancy": 1,
+      "frozen": false,
+      "confirmations": 1,
+      "slots": [
+        {
+          "value": 0.28
+        }
+      ]
+    },
+    "PLASTIC_orbit_obs_steps": {
+      "law_id": "PLASTIC_orbit_obs_steps",
+      "tier": "PLASTIC_SYNAPSE",
+      "weight": 1.0,
+      "redundancy": 1,
+      "frozen": false,
+      "confirmations": 1,
+      "slots": [
+        {
+          "value": 18.0
+        }
+      ]
+    },
+    "PLASTIC_portal_probe_bias": {
+      "law_id": "PLASTIC_portal_probe_bias",
+      "tier": "PLASTIC_SYNAPSE",
+      "weight": 1.0,
+      "redundancy": 1,
+      "frozen": false,
+      "confirmations": 1,
+      "slots": [
+        {
+          "value": 1.0
+        }
+      ]
+    },
+    "PLASTIC_revisit_decay": {
+      "law_id": "PLASTIC_revisit_decay",
+      "tier": "PLASTIC_SYNAPSE",
+      "weight": 1.0,
+      "redundancy": 1,
+      "frozen": false,
+      "confirmations": 1,
+      "slots": [
+        {
+          "value": 0.9
+        }
+      ]
+    },
+    "LAW_KEY_TRANSFORM_C0_24299": {
+      "law_id": "LAW_KEY_TRANSFORM_C0_24299",
+      "tier": "CONSOLIDATED_LAW",
+      "weight": 6.0,
+      "redundancy": 3,
+      "frozen": true,
+      "confirmations": 6,
+      "slots": [
+        {
+          "sig": "[-1, -1, -1, -1, -1, -1, -1, 0, -1, -1, -1, -1, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1]",
+          "color": 0,
+          "kind": "KEY_TRANSFORM",
+          "ops": {
+            "rot90_cw": 1
+          },
+          "energy_gain": 0,
+          "color_edges": {},
+          "shape_edges": [],
+          "raw_edges": [
+            [
+              "[[9, 9, 9], [9, 5, 5], [9, 5, 9]]",
+              "[[9, 9, 9], [5, 5, 9], [9, 5, 9]]"
+            ]
+          ]
+        },
+        {
+          "sig": "[-1, -1, -1, -1, -1, -1, -1, 0, -1, -1, -1, -1, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1]",
+          "color": 0,
+          "kind": "KEY_TRANSFORM",
+          "ops": {
+            "rot90_cw": 1
+          },
+          "energy_gain": 0,
+          "color_edges": {},
+          "shape_edges": [],
+          "raw_edges": [
+            [
+              "[[9, 9, 9], [9, 5, 5], [9, 5, 9]]",
+              "[[9, 9, 9], [5, 5, 9], [9, 5, 9]]"
+            ]
+          ]
+        },
+        {
+          "sig": "[-1, -1, -1, -1, -1, -1, -1, 0, -1, -1, -1, -1, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1]",
+          "color": 0,
+          "kind": "KEY_TRANSFORM",
+          "ops": {
+            "rot90_cw": 1
+          },
+          "energy_gain": 0,
+          "color_edges": {},
+          "shape_edges": [],
+          "raw_edges": [
+            [
+              "[[9, 9, 9], [9, 5, 5], [9, 5, 9]]",
+              "[[9, 9, 9], [5, 5, 9], [9, 5, 9]]"
+            ]
+          ]
+        }
+      ]
+    },
+    "LAW_ENERGY_REFILL_C11_55743": {
+      "law_id": "LAW_ENERGY_REFILL_C11_55743",
+      "tier": "CONSOLIDATED_LAW",
+      "weight": 6.0,
+      "redundancy": 3,
+      "frozen": true,
+      "confirmations": 5,
+      "slots": [
+        {
+          "sig": "[-1, -1, -1, -1, -1, -1, 11, 11, 11, -1, -1, 11, -1, 11, -1, -1, 11, 11, 11, -1, -1, -1, -1, -1, -1]",
+          "color": 11,
+          "kind": "ENERGY_REFILL",
+          "ops": {},
+          "energy_gain": 84,
+          "color_edges": {},
+          "shape_edges": [],
+          "raw_edges": []
+        },
+        {
+          "sig": "[-1, -1, -1, -1, -1, -1, 11, 11, 11, -1, -1, 11, -1, 11, -1, -1, 11, 11, 11, -1, -1, -1, -1, -1, -1]",
+          "color": 11,
+          "kind": "ENERGY_REFILL",
+          "ops": {},
+          "energy_gain": 84,
+          "color_edges": {},
+          "shape_edges": [],
+          "raw_edges": []
+        },
+        {
+          "sig": "[-1, -1, -1, -1, -1, -1, 11, 11, 11, -1, -1, 11, -1, 11, -1, -1, 11, 11, 11, -1, -1, -1, -1, -1, -1]",
+          "color": 11,
+          "kind": "ENERGY_REFILL",
+          "ops": {},
+          "energy_gain": 84,
+          "color_edges": {},
+          "shape_edges": [],
+          "raw_edges": []
+        }
+      ]
+    },
+    "LAW_KEY_TRANSFORM_C9_19683": {
+      "law_id": "LAW_KEY_TRANSFORM_C9_19683",
+      "tier": "CONSOLIDATED_LAW",
+      "weight": 6.0,
+      "redundancy": 3,
+      "frozen": true,
+      "confirmations": 4,
+      "slots": [
+        {
+          "sig": "[\"MULTICOLOR_WHEEL\", [0, 8, 9, 12, 14]]",
+          "color": 9,
+          "kind": "KEY_TRANSFORM",
+          "ops": {
+            "color_edge": 1
+          },
+          "energy_gain": 0,
+          "color_edges": {
+            "12": 9
+          },
+          "shape_edges": [],
+          "raw_edges": [
+            [
+              "[[12, 12, 12], [5, 5, 12], [12, 5, 12]]",
+              "[[9, 9, 9], [5, 5, 9], [9, 5, 9]]"
+            ]
+          ]
+        },
+        {
+          "sig": "[\"MULTICOLOR_WHEEL\", [0, 8, 9, 12, 14]]",
+          "color": 9,
+          "kind": "KEY_TRANSFORM",
+          "ops": {
+            "color_edge": 1
+          },
+          "energy_gain": 0,
+          "color_edges": {
+            "12": 9
+          },
+          "shape_edges": [],
+          "raw_edges": [
+            [
+              "[[12, 12, 12], [5, 5, 12], [12, 5, 12]]",
+              "[[9, 9, 9], [5, 5, 9], [9, 5, 9]]"
+            ]
+          ]
+        },
+        {
+          "sig": "[\"MULTICOLOR_WHEEL\", [0, 8, 9, 12, 14]]",
+          "color": 9,
+          "kind": "KEY_TRANSFORM",
+          "ops": {
+            "color_edge": 1
+          },
+          "energy_gain": 0,
+          "color_edges": {
+            "12": 9
+          },
+          "shape_edges": [],
+          "raw_edges": [
+            [
+              "[[12, 12, 12], [5, 5, 12], [12, 5, 12]]",
+              "[[9, 9, 9], [5, 5, 9], [9, 5, 9]]"
+            ]
+          ]
+        }
+      ]
+    },
+    "LAW_KEY_TRANSFORM_C0_60829": {
+      "law_id": "LAW_KEY_TRANSFORM_C0_60829",
+      "tier": "CONSOLIDATED_LAW",
+      "weight": 6.0,
+      "redundancy": 3,
+      "frozen": true,
+      "confirmations": 3,
+      "slots": [
+        {
+          "sig": "[-1, -1, -1, -1, -1, -1, 0, -1, -1, -1, -1, -1, 0, 0, -1, -1, -1, 0, -1, -1, -1, -1, -1, -1, -1]",
+          "color": 0,
+          "kind": "KEY_TRANSFORM",
+          "ops": {
+            "shape_edge": 7
+          },
+          "energy_gain": 0,
+          "color_edges": {},
+          "shape_edges": [
+            [
+              "[[0, 1, 0], [1, 1, 0], [0, 1, 1]]",
+              "[[1, 1, 1], [0, 0, 1], [1, 0, 1]]"
+            ],
+            [
+              "[[1, 1, 1], [0, 0, 1], [1, 0, 1]]",
+              "[[1, 1, 0], [0, 1, 1], [1, 0, 1]]"
+            ],
+            [
+              "[[1, 1, 0], [0, 1, 1], [1, 0, 1]]",
+              "[[0, 1, 0], [0, 1, 0], [1, 1, 1]]"
+            ],
+            [
+              "[[0, 1, 0], [0, 1, 0], [1, 1, 1]]",
+              "[[1, 0, 1], [1, 0, 1], [1, 1, 1]]"
+            ],
+            [
+              "[[1, 0, 1], [1, 0, 1], [1, 1, 1]]",
+              "[[0, 1, 1], [1, 0, 1], [0, 1, 0]]"
+            ],
+            [
+              "[[0, 1, 1], [1, 0, 1], [0, 1, 0]]",
+              "[[0, 1, 0], [1, 1, 0], [0, 1, 1]]"
+            ]
+          ],
+          "raw_edges": [
+            [
+              "[[5, 14, 5], [14, 14, 5], [5, 14, 14]]",
+              "[[14, 14, 14], [5, 5, 14], [14, 5, 14]]"
+            ],
+            [
+              "[[14, 14, 14], [5, 5, 14], [14, 5, 14]]",
+              "[[14, 14, 5], [5, 14, 14], [14, 5, 14]]"
+            ],
+            [
+              "[[14, 14, 5], [5, 14, 14], [14, 5, 14]]",
+              "[[5, 14, 5], [5, 14, 5], [14, 14, 14]]"
+            ],
+            [
+              "[[5, 14, 5], [5, 14, 5], [14, 14, 14]]",
+              "[[14, 5, 14], [14, 5, 14], [14, 14, 14]]"
+            ],
+            [
+              "[[14, 5, 14], [14, 5, 14], [14, 14, 14]]",
+              "[[5, 14, 14], [14, 5, 14], [5, 14, 5]]"
+            ],
+            [
+              "[[5, 14, 14], [14, 5, 14], [5, 14, 5]]",
+              "[[5, 14, 5], [14, 14, 5], [5, 14, 14]]"
+            ],
+            [
+              "[[5, 9, 5], [9, 9, 5], [5, 9, 9]]",
+              "[[9, 9, 9], [5, 5, 9], [9, 5, 9]]"
+            ]
+          ]
+        },
+        {
+          "sig": "[-1, -1, -1, -1, -1, -1, 0, -1, -1, -1, -1, -1, 0, 0, -1, -1, -1, 0, -1, -1, -1, -1, -1, -1, -1]",
+          "color": 0,
+          "kind": "KEY_TRANSFORM",
+          "ops": {
+            "shape_edge": 7
+          },
+          "energy_gain": 0,
+          "color_edges": {},
+          "shape_edges": [
+            [
+              "[[0, 1, 0], [1, 1, 0], [0, 1, 1]]",
+              "[[1, 1, 1], [0, 0, 1], [1, 0, 1]]"
+            ],
+            [
+              "[[1, 1, 1], [0, 0, 1], [1, 0, 1]]",
+              "[[1, 1, 0], [0, 1, 1], [1, 0, 1]]"
+            ],
+            [
+              "[[1, 1, 0], [0, 1, 1], [1, 0, 1]]",
+              "[[0, 1, 0], [0, 1, 0], [1, 1, 1]]"
+            ],
+            [
+              "[[0, 1, 0], [0, 1, 0], [1, 1, 1]]",
+              "[[1, 0, 1], [1, 0, 1], [1, 1, 1]]"
+            ],
+            [
+              "[[1, 0, 1], [1, 0, 1], [1, 1, 1]]",
+              "[[0, 1, 1], [1, 0, 1], [0, 1, 0]]"
+            ],
+            [
+              "[[0, 1, 1], [1, 0, 1], [0, 1, 0]]",
+              "[[0, 1, 0], [1, 1, 0], [0, 1, 1]]"
+            ]
+          ],
+          "raw_edges": [
+            [
+              "[[5, 14, 5], [14, 14, 5], [5, 14, 14]]",
+              "[[14, 14, 14], [5, 5, 14], [14, 5, 14]]"
+            ],
+            [
+              "[[14, 14, 14], [5, 5, 14], [14, 5, 14]]",
+              "[[14, 14, 5], [5, 14, 14], [14, 5, 14]]"
+            ],
+            [
+              "[[14, 14, 5], [5, 14, 14], [14, 5, 14]]",
+              "[[5, 14, 5], [5, 14, 5], [14, 14, 14]]"
+            ],
+            [
+              "[[5, 14, 5], [5, 14, 5], [14, 14, 14]]",
+              "[[14, 5, 14], [14, 5, 14], [14, 14, 14]]"
+            ],
+            [
+              "[[14, 5, 14], [14, 5, 14], [14, 14, 14]]",
+              "[[5, 14, 14], [14, 5, 14], [5, 14, 5]]"
+            ],
+            [
+              "[[5, 14, 14], [14, 5, 14], [5, 14, 5]]",
+              "[[5, 14, 5], [14, 14, 5], [5, 14, 14]]"
+            ],
+            [
+              "[[5, 9, 5], [9, 9, 5], [5, 9, 9]]",
+              "[[9, 9, 9], [5, 5, 9], [9, 5, 9]]"
+            ]
+          ]
+        },
+        {
+          "sig": "[-1, -1, -1, -1, -1, -1, 0, -1, -1, -1, -1, -1, 0, 0, -1, -1, -1, 0, -1, -1, -1, -1, -1, -1, -1]",
+          "color": 0,
+          "kind": "KEY_TRANSFORM",
+          "ops": {
+            "shape_edge": 7
+          },
+          "energy_gain": 0,
+          "color_edges": {},
+          "shape_edges": [
+            [
+              "[[0, 1, 0], [1, 1, 0], [0, 1, 1]]",
+              "[[1, 1, 1], [0, 0, 1], [1, 0, 1]]"
+            ],
+            [
+              "[[1, 1, 1], [0, 0, 1], [1, 0, 1]]",
+              "[[1, 1, 0], [0, 1, 1], [1, 0, 1]]"
+            ],
+            [
+              "[[1, 1, 0], [0, 1, 1], [1, 0, 1]]",
+              "[[0, 1, 0], [0, 1, 0], [1, 1, 1]]"
+            ],
+            [
+              "[[0, 1, 0], [0, 1, 0], [1, 1, 1]]",
+              "[[1, 0, 1], [1, 0, 1], [1, 1, 1]]"
+            ],
+            [
+              "[[1, 0, 1], [1, 0, 1], [1, 1, 1]]",
+              "[[0, 1, 1], [1, 0, 1], [0, 1, 0]]"
+            ],
+            [
+              "[[0, 1, 1], [1, 0, 1], [0, 1, 0]]",
+              "[[0, 1, 0], [1, 1, 0], [0, 1, 1]]"
+            ]
+          ],
+          "raw_edges": [
+            [
+              "[[5, 14, 5], [14, 14, 5], [5, 14, 14]]",
+              "[[14, 14, 14], [5, 5, 14], [14, 5, 14]]"
+            ],
+            [
+              "[[14, 14, 14], [5, 5, 14], [14, 5, 14]]",
+              "[[14, 14, 5], [5, 14, 14], [14, 5, 14]]"
+            ],
+            [
+              "[[14, 14, 5], [5, 14, 14], [14, 5, 14]]",
+              "[[5, 14, 5], [5, 14, 5], [14, 14, 14]]"
+            ],
+            [
+              "[[5, 14, 5], [5, 14, 5], [14, 14, 14]]",
+              "[[14, 5, 14], [14, 5, 14], [14, 14, 14]]"
+            ],
+            [
+              "[[14, 5, 14], [14, 5, 14], [14, 14, 14]]",
+              "[[5, 14, 14], [14, 5, 14], [5, 14, 5]]"
+            ],
+            [
+              "[[5, 14, 14], [14, 5, 14], [5, 14, 5]]",
+              "[[5, 14, 5], [14, 14, 5], [5, 14, 14]]"
+            ],
+            [
+              "[[5, 9, 5], [9, 9, 5], [5, 9, 9]]",
+              "[[9, 9, 9], [5, 5, 9], [9, 5, 9]]"
+            ]
+          ]
+        }
+      ]
+    },
+    "LAW_ORBIT_LV5_C0_P4": {
+      "law_id": "LAW_ORBIT_LV5_C0_P4",
+      "tier": "CONSOLIDATED_LAW",
+      "weight": 6.0,
+      "redundancy": 3,
+      "frozen": true,
+      "confirmations": 1,
+      "slots": [
+        {
+          "orbit": [
+            [
+              37,
+              16
+            ],
+            [
+              37,
+              21
+            ],
+            [
+              37,
+              26
+            ],
+            [
+              37,
+              21
+            ]
+          ],
+          "period": 4
+        },
+        {
+          "orbit": [
+            [
+              37,
+              16
+            ],
+            [
+              37,
+              21
+            ],
+            [
+              37,
+              26
+            ],
+            [
+              37,
+              21
+            ]
+          ],
+          "period": 4
+        },
+        {
+          "orbit": [
+            [
+              37,
+              16
+            ],
+            [
+              37,
+              21
+            ],
+            [
+              37,
+              26
+            ],
+            [
+              37,
+              21
+            ]
+          ],
+          "period": 4
+        }
+      ]
+    },
+    "LAW_ORBIT_LV6_C0_P8": {
+      "law_id": "LAW_ORBIT_LV6_C0_P8",
+      "tier": "CONSOLIDATED_LAW",
+      "weight": 6.0,
+      "redundancy": 3,
+      "frozen": true,
+      "confirmations": 2,
+      "slots": [
+        {
+          "orbit": [
+            [
+              42,
+              31
+            ],
+            [
+              42,
+              36
+            ],
+            [
+              42,
+              31
+            ],
+            [
+              42,
+              26
+            ],
+            [
+              42,
+              21
+            ],
+            [
+              42,
+              16
+            ],
+            [
+              42,
+              21
+            ],
+            [
+              42,
+              26
+            ]
+          ],
+          "period": 8
+        },
+        {
+          "orbit": [
+            [
+              42,
+              31
+            ],
+            [
+              42,
+              36
+            ],
+            [
+              42,
+              31
+            ],
+            [
+              42,
+              26
+            ],
+            [
+              42,
+              21
+            ],
+            [
+              42,
+              16
+            ],
+            [
+              42,
+              21
+            ],
+            [
+              42,
+              26
+            ]
+          ],
+          "period": 8
+        },
+        {
+          "orbit": [
+            [
+              42,
+              31
+            ],
+            [
+              42,
+              36
+            ],
+            [
+              42,
+              31
+            ],
+            [
+              42,
+              26
+            ],
+            [
+              42,
+              21
+            ],
+            [
+              42,
+              16
+            ],
+            [
+              42,
+              21
+            ],
+            [
+              42,
+              26
+            ]
+          ],
+          "period": 8
+        }
+      ]
+    },
+    "LAW_ORBIT_LV6_C9_P8": {
+      "law_id": "LAW_ORBIT_LV6_C9_P8",
+      "tier": "CONSOLIDATED_LAW",
+      "weight": 6.0,
+      "redundancy": 3,
+      "frozen": true,
+      "confirmations": 1,
+      "slots": [
+        {
+          "orbit": [
+            [
+              32,
+              26
+            ],
+            [
+              32,
+              21
+            ],
+            [
+              27,
+              21
+            ],
+            [
+              22,
+              21
+            ],
+            [
+              22,
+              26
+            ],
+            [
+              22,
+              31
+            ],
+            [
+              27,
+              31
+            ],
+            [
+              32,
+              31
+            ]
+          ],
+          "period": 8
+        },
+        {
+          "orbit": [
+            [
+              32,
+              26
+            ],
+            [
+              32,
+              21
+            ],
+            [
+              27,
+              21
+            ],
+            [
+              22,
+              21
+            ],
+            [
+              22,
+              26
+            ],
+            [
+              22,
+              31
+            ],
+            [
+              27,
+              31
+            ],
+            [
+              32,
+              31
+            ]
+          ],
+          "period": 8
+        },
+        {
+          "orbit": [
+            [
+              32,
+              26
+            ],
+            [
+              32,
+              21
+            ],
+            [
+              27,
+              21
+            ],
+            [
+              22,
+              21
+            ],
+            [
+              22,
+              26
+            ],
+            [
+              22,
+              31
+            ],
+            [
+              27,
+              31
+            ],
+            [
+              32,
+              31
+            ]
+          ],
+          "period": 8
+        }
+      ]
+    }
+  }
+}

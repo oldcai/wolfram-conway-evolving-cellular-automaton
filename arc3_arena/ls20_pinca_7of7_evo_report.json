@@ -1,0 +1,362 @@
+{
+  "game": "ls20",
+  "method": "Bone-Etched Physics-Informed Death-Drive Evolution (InstinctMemoryBank + PINCA, pop=5, gens=3)",
+  "api_cost_cny": 0.0,
+  "elapsed_sec": 312.6,
+  "human_baseline_splits": [
+    22,
+    123,
+    73,
+    84,
+    96,
+    192,
+    186
+  ],
+  "human_baseline_total": 776,
+  "fault_tolerance_test": {
+    "frozen_redundant_laws_tested": 37,
+    "recovered_100pct": 37,
+    "recovery_rate": 1.0
+  },
+  "champion_genome": {
+    "w_unknown_gadget": 2.0,
+    "w_energy_urgency": 2.0,
+    "w_step_cost": 0.08,
+    "w_key_sim": 1.2,
+    "energy_panic_ratio": 0.33,
+    "orbit_obs_steps": 16.0,
+    "portal_probe_bias": 1.0,
+    "revisit_decay": 0.9
+  },
+  "champion_evo_fitness": 71278.0,
+  "history": [
+    {
+      "gen": 1,
+      "best_fitness": 71278.0,
+      "best_levels": 7,
+      "best_steps": 632,
+      "best_resets": 0,
+      "best_genome": {
+        "w_unknown_gadget": 2.0,
+        "w_energy_urgency": 2.0,
+        "w_step_cost": 0.08,
+        "w_key_sim": 1.2,
+        "energy_panic_ratio": 0.33,
+        "orbit_obs_steps": 16.0,
+        "portal_probe_bias": 1.0,
+        "revisit_decay": 0.9
+      },
+      "best_splits": [
+        {
+          "level": 1,
+          "steps_used": 13,
+          "total_step": 17,
+          "rules_known": 4,
+          "bone_slots": 143
+        },
+        {
+          "level": 2,
+          "steps_used": 45,
+          "total_step": 62,
+          "rules_known": 4,
+          "bone_slots": 143
+        },
+        {
+          "level": 3,
+          "steps_used": 49,
+          "total_step": 111,
+          "rules_known": 4,
+          "bone_slots": 143
+        },
+        {
+          "level": 4,
+          "steps_used": 64,
+          "total_step": 175,
+          "rules_known": 4,
+          "bone_slots": 143
+        },
+        {
+          "level": 5,
+          "steps_used": 172,
+          "total_step": 347,
+          "rules_known": 4,
+          "bone_slots": 143
+        },
+        {
+          "level": 6,
+          "steps_used": 114,
+          "total_step": 461,
+          "rules_known": 4,
+          "bone_slots": 143
+        },
+        {
+          "level": 7,
+          "steps_used": 171,
+          "total_step": 632,
+          "rules_known": 4,
+          "bone_slots": 143
+        }
+      ]
+    },
+    {
+      "gen": 2,
+      "best_fitness": 71278.0,
+      "best_levels": 7,
+      "best_steps": 632,
+      "best_resets": 0,
+      "best_genome": {
+        "w_unknown_gadget": 2.0,
+        "w_energy_urgency": 2.0,
+        "w_step_cost": 0.08,
+        "w_key_sim": 1.2,
+        "energy_panic_ratio": 0.33,
+        "orbit_obs_steps": 16.0,
+        "portal_probe_bias": 1.0,
+        "revisit_decay": 0.9
+      },
+      "best_splits": [
+        {
+          "level": 1,
+          "steps_used": 13,
+          "total_step": 17,
+          "rules_known": 4,
+          "bone_slots": 143
+        },
+        {
+          "level": 2,
+          "steps_used": 45,
+          "total_step": 62,
+          "rules_known": 4,
+          "bone_slots": 143
+        },
+        {
+          "level": 3,
+          "steps_used": 49,
+          "total_step": 111,
+          "rules_known": 4,
+          "bone_slots": 143
+        },
+        {
+          "level": 4,
+          "steps_used": 64,
+          "total_step": 175,
+          "rules_known": 4,
+          "bone_slots": 143
+        },
+        {
+          "level": 5,
+          "steps_used": 172,
+          "total_step": 347,
+          "rules_known": 4,
+          "bone_slots": 143
+        },
+        {
+          "level": 6,
+          "steps_used": 114,
+          "total_step": 461,
+          "rules_known": 4,
+          "bone_slots": 143
+        },
+        {
+          "level": 7,
+          "steps_used": 171,
+          "total_step": 632,
+          "rules_known": 4,
+          "bone_slots": 143
+        }
+      ]
+    },
+    {
+      "gen": 3,
+      "best_fitness": 71278.0,
+      "best_levels": 7,
+      "best_steps": 632,
+      "best_resets": 0,
+      "best_genome": {
+        "w_unknown_gadget": 2.0,
+        "w_energy_urgency": 2.0,
+        "w_step_cost": 0.08,
+        "w_key_sim": 1.2,
+        "energy_panic_ratio": 0.33,
+        "orbit_obs_steps": 16.0,
+        "portal_probe_bias": 1.0,
+        "revisit_decay": 0.9
+      },
+      "best_splits": [
+        {
+          "level": 1,
+          "steps_used": 13,
+          "total_step": 17,
+          "rules_known": 4,
+          "bone_slots": 143
+        },
+        {
+          "level": 2,
+          "steps_used": 45,
+          "total_step": 62,
+          "rules_known": 4,
+          "bone_slots": 143
+        },
+        {
+          "level": 3,
+          "steps_used": 49,
+          "total_step": 111,
+          "rules_known": 4,
+          "bone_slots": 143
+        },
+        {
+          "level": 4,
+          "steps_used": 64,
+          "total_step": 175,
+          "rules_known": 4,
+          "bone_slots": 143
+        },
+        {
+          "level": 5,
+          "steps_used": 172,
+          "total_step": 347,
+          "rules_known": 4,
+          "bone_slots": 143
+        },
+        {
+          "level": 6,
+          "steps_used": 114,
+          "total_step": 461,
+          "rules_known": 4,
+          "bone_slots": 143
+        },
+        {
+          "level": 7,
+          "steps_used": 171,
+          "total_step": 632,
+          "rules_known": 4,
+          "bone_slots": 143
+        }
+      ]
+    }
+  ],
+  "final_showcase": {
+    "levels_completed": 7,
+    "win_levels": 7,
+    "total_steps": 632,
+    "resets": 0,
+    "level_splits": [
+      {
+        "level": 1,
+        "steps_used": 13,
+        "total_step": 17,
+        "rules_known": 4,
+        "bone_slots": 143
+      },
+      {
+        "level": 2,
+        "steps_used": 45,
+        "total_step": 62,
+        "rules_known": 4,
+        "bone_slots": 143
+      },
+      {
+        "level": 3,
+        "steps_used": 49,
+        "total_step": 111,
+        "rules_known": 4,
+        "bone_slots": 143
+      },
+      {
+        "level": 4,
+        "steps_used": 64,
+        "total_step": 175,
+        "rules_known": 4,
+        "bone_slots": 143
+      },
+      {
+        "level": 5,
+        "steps_used": 172,
+        "total_step": 347,
+        "rules_known": 4,
+        "bone_slots": 143
+      },
+      {
+        "level": 6,
+        "steps_used": 114,
+        "total_step": 461,
+        "rules_known": 4,
+        "bone_slots": 143
+      },
+      {
+        "level": 7,
+        "steps_used": 171,
+        "total_step": 632,
+        "rules_known": 4,
+        "bone_slots": 143
+      }
+    ],
+    "instinct_memory_stats": {
+      "total_laws": 49,
+      "total_redundant_slots": 143,
+      "bone_instincts": 6,
+      "consolidated_laws": 35,
+      "plastic_synapses": 8,
+      "frozen_locked": 41,
+      "effective_param_capacity": 2288
+    },
+    "discovered_rules": [
+      {
+        "id": 0,
+        "color": 0,
+        "kind": "KEY_TRANSFORM",
+        "top_op": "rot90_cw",
+        "color_edges": {},
+        "shape_edges_n": 0,
+        "energy_gain": 0,
+        "visits": 6
+      },
+      {
+        "id": 1,
+        "color": 11,
+        "kind": "ENERGY_REFILL",
+        "top_op": null,
+        "color_edges": {},
+        "shape_edges_n": 0,
+        "energy_gain": 84,
+        "visits": 23
+      },
+      {
+        "id": 2,
+        "color": 9,
+        "kind": "KEY_TRANSFORM",
+        "top_op": "color_edge",
+        "color_edges": {
+          "12": 9,
+          "14": 8,
+          "8": 12,
+          "9": 14
+        },
+        "shape_edges_n": 0,
+        "energy_gain": 0,
+        "visits": 11
+      },
+      {
+        "id": 3,
+        "color": 0,
+        "kind": "KEY_TRANSFORM",
+        "top_op": "shape_edge",
+        "color_edges": {},
+        "shape_edges_n": 13,
+        "energy_gain": 0,
+        "visits": 10
+      },
+      {
+        "id": 4,
+        "color": 11,
+        "kind": "INERT",
+        "top_op": null,
+        "color_edges": {},
+        "shape_edges_n": 0,
+        "energy_gain": 0,
+        "visits": 1
+      }
+    ],
+    "final_state": "WIN"
+  }
+}

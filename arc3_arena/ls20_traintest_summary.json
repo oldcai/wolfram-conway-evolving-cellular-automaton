@@ -1,0 +1,172 @@
+{
+  "game": "ls20-9607627b",
+  "protocol": "Strict Zero-Prior Train(Lv1-4) -> Frozen Unseen Test(Lv5-7) + Pure 0-Prior Full Run",
+  "api_cost_cny": 0.0,
+  "elapsed_sec": 384.7,
+  "human_baseline_splits": [
+    22,
+    123,
+    73,
+    84,
+    96,
+    192,
+    186
+  ],
+  "human_baseline_total": 776,
+  "champion_genome": {
+    "w_unknown_gadget": 3.140924307063899,
+    "w_energy_urgency": 3.3642039606558702,
+    "w_step_cost": 0.1849137854940345,
+    "w_key_sim": 1.9809951973196331,
+    "energy_panic_ratio": 0.21734449908686035,
+    "orbit_obs_steps": 20.0,
+    "portal_probe_bias": 1.0410099517067062,
+    "revisit_decay": 1.4296117283439234
+  },
+  "train_history": [
+    {
+      "gen": 1,
+      "best_fitness": 41348.0,
+      "best_levels": 4,
+      "best_steps": 252,
+      "best_splits": [
+        13,
+        97,
+        49,
+        89
+      ],
+      "best_genome": {
+        "w_unknown_gadget": 3.140924307063899,
+        "w_energy_urgency": 3.3642039606558702,
+        "w_step_cost": 0.1849137854940345,
+        "w_key_sim": 1.9809951973196331,
+        "energy_panic_ratio": 0.21734449908686035,
+        "orbit_obs_steps": 20.0,
+        "portal_probe_bias": 1.0410099517067062,
+        "revisit_decay": 1.4296117283439234
+      }
+    },
+    {
+      "gen": 2,
+      "best_fitness": 41348.0,
+      "best_levels": 4,
+      "best_steps": 252,
+      "best_splits": [
+        13,
+        97,
+        49,
+        89
+      ],
+      "best_genome": {
+        "w_unknown_gadget": 3.140924307063899,
+        "w_energy_urgency": 3.3642039606558702,
+        "w_step_cost": 0.1849137854940345,
+        "w_key_sim": 1.9809951973196331,
+        "energy_panic_ratio": 0.21734449908686035,
+        "orbit_obs_steps": 20.0,
+        "portal_probe_bias": 1.0410099517067062,
+        "revisit_decay": 1.4296117283439234
+      }
+    }
+  ],
+  "train_self_consolidation": {
+    "levels_completed": 4,
+    "total_steps": 252,
+    "resets": 0,
+    "splits": [
+      13,
+      97,
+      49,
+      89
+    ],
+    "rules_discovered": [
+      {
+        "id": 0,
+        "color": 0,
+        "kind": "KEY_TRANSFORM",
+        "top_op": "rot90_cw",
+        "color_edges": {},
+        "shape_edges_n": 0,
+        "energy_gain": 0,
+        "visits": 8
+      },
+      {
+        "id": 1,
+        "color": 11,
+        "kind": "ENERGY_REFILL",
+        "top_op": null,
+        "color_edges": {},
+        "shape_edges_n": 0,
+        "energy_gain": 84,
+        "visits": 8
+      },
+      {
+        "id": 2,
+        "color": 9,
+        "kind": "KEY_TRANSFORM",
+        "top_op": "color_edge",
+        "color_edges": {
+          "12": 9,
+          "14": 8,
+          "8": 12
+        },
+        "shape_edges_n": 0,
+        "energy_gain": 0,
+        "visits": 4
+      },
+      {
+        "id": 3,
+        "color": 0,
+        "kind": "KEY_TRANSFORM",
+        "top_op": "shape_edge",
+        "color_edges": {},
+        "shape_edges_n": 6,
+        "energy_gain": 0,
+        "visits": 7
+      }
+    ],
+    "instinct_stats": {
+      "total_laws": 18,
+      "total_redundant_slots": 50,
+      "bone_instincts": 6,
+      "consolidated_laws": 4,
+      "plastic_synapses": 8,
+      "frozen_locked": 10,
+      "effective_param_capacity": 800
+    }
+  },
+  "test_frozen_full_run": {
+    "levels_completed": 6,
+    "win_levels": 7,
+    "total_steps": 2000,
+    "resets": 5,
+    "final_state": "NOT_FINISHED",
+    "splits": [
+      13,
+      45,
+      49,
+      64,
+      106,
+      114
+    ],
+    "unseen_lv5_7_steps": 220,
+    "human_lv5_7_steps": 474,
+    "scorecard_id": "b4634b46-49b4-46a4-a3c7-26764f2c4133"
+  },
+  "pure_zero_prior_full_run": {
+    "levels_completed": 6,
+    "win_levels": 7,
+    "total_steps": 2000,
+    "resets": 5,
+    "final_state": "NOT_FINISHED",
+    "splits": [
+      13,
+      97,
+      49,
+      89,
+      106,
+      114
+    ],
+    "scorecard_id": "d95a859a-dbdf-4c5a-a797-80df296da8f3"
+  }
+}

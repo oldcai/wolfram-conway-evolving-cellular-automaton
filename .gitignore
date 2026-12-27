@@ -8,3 +8,7 @@ tmp/
 *.tmp
 champion_attn_round1.json
 arc_nca_fast.json
+.arc3-venv/
+environment_files/
+*.env
+*.key

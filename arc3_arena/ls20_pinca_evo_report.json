@@ -1,0 +1,168 @@
+{
+  "game": "ls20",
+  "method": "Physics-Informed Death-Drive Neural CA Evolution (priors injected at Gen 0)",
+  "api_cost_cny": 0.0,
+  "elapsed_sec": 218.0,
+  "priors_file": "arc3_arena/ls20_physics_priors.json",
+  "champion_genome": {
+    "w_unknown_gadget": 3.4960413279376126,
+    "w_energy_urgency": 3.8491763863090993,
+    "w_step_cost": 0.014896561624567817,
+    "w_key_sim": 2.334848741637081,
+    "energy_panic_ratio": 0.15
+  },
+  "champion_fitness": 40350,
+  "history": [
+    {
+      "gen": 1,
+      "best_levels": 4,
+      "best_fit": 40100,
+      "best_splits": [
+        {
+          "level": 1,
+          "steps_used": 13,
+          "total_step": 17,
+          "rules_known": 4
+        },
+        {
+          "level": 2,
+          "steps_used": 45,
+          "total_step": 62,
+          "rules_known": 4
+        },
+        {
+          "level": 3,
+          "steps_used": 49,
+          "total_step": 111,
+          "rules_known": 4
+        },
+        {
+          "level": 4,
+          "steps_used": 64,
+          "total_step": 175,
+          "rules_known": 4
+        }
+      ],
+      "best_genome": {
+        "w_unknown_gadget": 3.4261553838298733,
+        "w_energy_urgency": 3.7279276469106195,
+        "w_step_cost": 0.2075272140190944,
+        "w_key_sim": 2.2336131014433556,
+        "energy_panic_ratio": 0.2997926654491471
+      }
+    },
+    {
+      "gen": 2,
+      "best_levels": 4,
+      "best_fit": 40100,
+      "best_splits": [
+        {
+          "level": 1,
+          "steps_used": 13,
+          "total_step": 17,
+          "rules_known": 4
+        },
+        {
+          "level": 2,
+          "steps_used": 45,
+          "total_step": 62,
+          "rules_known": 4
+        },
+        {
+          "level": 3,
+          "steps_used": 49,
+          "total_step": 111,
+          "rules_known": 4
+        },
+        {
+          "level": 4,
+          "steps_used": 64,
+          "total_step": 175,
+          "rules_known": 4
+        }
+      ],
+      "best_genome": {
+        "w_unknown_gadget": 3.4261553838298733,
+        "w_energy_urgency": 3.7279276469106195,
+        "w_step_cost": 0.2075272140190944,
+        "w_key_sim": 2.2336131014433556,
+        "energy_panic_ratio": 0.2997926654491471
+      }
+    },
+    {
+      "gen": 3,
+      "best_levels": 4,
+      "best_fit": 40350,
+      "best_splits": [
+        {
+          "level": 1,
+          "steps_used": 13,
+          "total_step": 17,
+          "rules_known": 4
+        },
+        {
+          "level": 2,
+          "steps_used": 45,
+          "total_step": 62,
+          "rules_known": 4
+        },
+        {
+          "level": 3,
+          "steps_used": 49,
+          "total_step": 111,
+          "rules_known": 4
+        },
+        {
+          "level": 4,
+          "steps_used": 64,
+          "total_step": 175,
+          "rules_known": 4
+        }
+      ],
+      "best_genome": {
+        "w_unknown_gadget": 3.4960413279376126,
+        "w_energy_urgency": 3.8491763863090993,
+        "w_step_cost": 0.014896561624567817,
+        "w_key_sim": 2.334848741637081,
+        "energy_panic_ratio": 0.15
+      }
+    }
+  ],
+  "final_levels_completed": 4,
+  "final_win_levels": 7,
+  "final_level_splits": [
+    {
+      "level": 1,
+      "steps_used": 13,
+      "total_step": 17,
+      "rules_known": 4
+    },
+    {
+      "level": 2,
+      "steps_used": 45,
+      "total_step": 62,
+      "rules_known": 4
+    },
+    {
+      "level": 3,
+      "steps_used": 49,
+      "total_step": 111,
+      "rules_known": 4
+    },
+    {
+      "level": 4,
+      "steps_used": 64,
+      "total_step": 175,
+      "rules_known": 4
+    }
+  ],
+  "human_baseline_actions": [
+    22,
+    123,
+    73,
+    84,
+    96,
+    192,
+    186
+  ]
+}
