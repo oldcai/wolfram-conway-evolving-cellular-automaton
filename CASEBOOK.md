@@ -227,6 +227,19 @@
   - **视觉署名修复**：`tile_visual_sig` 排除相邻 `color 1` 边条干扰，`render_gif` 确保始终保留最终 `7/7 WIN` 帧；`score_report` 修正为仅奖励非 `INERT` 有效规律。
 - **关联产物**：[`arc3_arena/LS20_FULL_CASEBOOK.md`](./arc3_arena/LS20_FULL_CASEBOOK.md)（完整独立案例集）、[`arc3_arena/arc3_nca_brain.py`](./arc3_arena/arc3_nca_brain.py)、[`arc3_arena/evolve_arc3_ls20.py`](./arc3_arena/evolve_arc3_ls20.py)、[`arc3_arena/ls20_physics_priors.json`](./arc3_arena/ls20_physics_priors.json)、[`arc3_arena/ls20_instinct_memory.json`](./arc3_arena/ls20_instinct_memory.json)、[`arc3_arena/ls20_pinca_7of7_evo_report.json`](./arc3_arena/ls20_pinca_7of7_evo_report.json)、[`arc3_arena/ls20_nca_dual_brain.gif`](./arc3_arena/ls20_nca_dual_brain.gif)。
 
+### `CASE-14`｜大满贯突破：“死中学” `EpisodicDeathBuffer` + 规律 #14（锁门 ≠ 死墙）→ 纯 `0` 先验与先训后测全达成 `7 / 7 WIN`
+- **日期**：2026-12-27
+- **目标**：不加载任何 `ls20` 预置规律（`priors_path=None`, `instinct_bank=None`），实装“死中学”复盘机制（`EpisodicDeathBuffer`），打穿纯 `0` 先验 `Lv7` 与严格 `Train(Lv1–4) → Test(Lv5–7)`。
+- **关键根因与修复**：
+  1. **规律 #14（锁门 ≠ 死墙）**：`task-1112` 精准抓出 `((47, 31), ACTION2)` 是通往 `goal(52, 31)` 的唯一大门——探索时拿错误钥匙撞门未开被误记为永久死墙 `blocked_edges`！修复为“正对 `goal` 门框的碰撞视为锁门，绝不拉黑”。
+  2. **`EpisodicDeathBuffer`（死中学）**：记录每次掉命/`GAME_OVER` 前 `16` 步轨迹，自动诊断死因、修复误标为 `INERT` 的 `color 11` 电池，并将反复致死的传送陷阱边晋升为最高权重 `BONE_INSTINCT`（`weight=10.0 × 5` 槽，`bone_instincts` 从 `6` 增至 **`8`**）。
+  3. **迷雾记忆增强**：`remembered_refills` 跨命记住刷新电池、同签名 `KEY_TRANSFORM` 去重（消除 4 份白十字幽灵克隆导致的 440 万状态爆炸）、满电 `>=72%` 不浪费补给分支、渐进迷雾前沿（`160→80→25 px`）。
+- **官方计分卡实测大满贯（全部 `¥0.00`、全部超越人类基准 `776` 步）**：
+  - **纯 `0` 先验单局冷启动**：`a4faed8a-43d1-43ea-9fe2-f935cc129a2d` → **`7/7 WIN` · `685` 步**（`1` 重置，快人类 **`11.7%` / `1.13×`**；`[13, 97, 49, 89, 106, 114, 69]`）；独立 GIF 复现 `96a56099-25c1-4d8e-bdb7-cd1f9c517f1c` → **`7/7 WIN` · `704` 步**（`Lv7` 获胜命仅 `69` 步，满 3 条命通关！）。
+  - **严格 `0` 先验 `Train(Lv1–4) → 冻结盲打未见 Test(Lv5–7)`**：`f3eedd94-5321-42f9-b737-86c110058977` → **`7/7 WIN` · `608` 步**（`1` 重置，快人类 **`21.6%` / `1.28×`**；`[13, 45, 49, 64, 106*, 114*, 69*]`）。
+  - **骨刻冗余本能重训版**：`5de0d50a-e32c-467a-8d0e-38a496613f9a` → **`7/7 WIN` · `580` 步**（`0` 重置，快人类 **`25.3%` / `1.34×`**；`[13, 45, 49, 64, 172, 114, 119]`）。
+- **关联产物**：[`arc3_arena/ls20_cold_deathlearn_7of7.gif`](./arc3_arena/ls20_cold_deathlearn_7of7.gif)、[`arc3_arena/ls20_cold_deathlearn_report.json`](./arc3_arena/ls20_cold_deathlearn_report.json)、[`arc3_arena/ls20_traintest_summary.json`](./arc3_arena/ls20_traintest_summary.json)。
+
 ---
 
 ## 五、项目文件索引（`./`）

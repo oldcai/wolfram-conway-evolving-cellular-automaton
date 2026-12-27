@@ -1,10 +1,10 @@
 {
   "game": "ls20",
   "brain": "Death-Drive Neural CA (InstinctMemoryBank + Rule Self-Discovery) × AGY Meta-Brain",
-  "levels_completed": 6,
+  "levels_completed": 7,
   "win_levels": 7,
-  "total_steps": 2000,
-  "resets": 5,
+  "total_steps": 608,
+  "resets": 1,
   "level_splits": [
     {
       "level": 1,
@@ -47,6 +47,13 @@
       "total_step": 395,
       "rules_known": 4,
       "bone_slots": 71
+    },
+    {
+      "level": 7,
+      "steps_used": 69,
+      "total_step": 608,
+      "rules_known": 4,
+      "bone_slots": 81
     }
   ],
   "discovered_rules": [
@@ -68,7 +75,7 @@
       "color_edges": {},
       "shape_edges_n": 0,
       "energy_gain": 84,
-      "visits": 88
+      "visits": 19
     },
     {
       "id": 2,
@@ -83,7 +90,7 @@
       },
       "shape_edges_n": 0,
       "energy_gain": 0,
-      "visits": 47
+      "visits": 12
     },
     {
       "id": 3,
@@ -91,55 +98,114 @@
       "kind": "KEY_TRANSFORM",
       "top_op": "shape_edge",
       "color_edges": {},
-      "shape_edges_n": 6,
+      "shape_edges_n": 11,
       "energy_gain": 0,
-      "visits": 31
-    },
-    {
-      "id": 4,
-      "color": 11,
-      "kind": "INERT",
-      "top_op": null,
-      "color_edges": {},
-      "shape_edges_n": 0,
-      "energy_gain": 0,
-      "visits": 1
-    },
-    {
-      "id": 5,
-      "color": 11,
-      "kind": "INERT",
-      "top_op": null,
-      "color_edges": {},
-      "shape_edges_n": 0,
-      "energy_gain": 0,
-      "visits": 1
-    },
-    {
-      "id": 6,
-      "color": 11,
-      "kind": "INERT",
-      "top_op": null,
-      "color_edges": {},
-      "shape_edges_n": 0,
-      "energy_gain": 0,
-      "visits": 1
+      "visits": 9
     }
   ],
   "instinct_memory_stats": {
-    "total_laws": 25,
-    "total_redundant_slots": 71,
-    "bone_instincts": 6,
+    "total_laws": 27,
+    "total_redundant_slots": 81,
+    "bone_instincts": 8,
     "consolidated_laws": 11,
     "plastic_synapses": 8,
-    "frozen_locked": 17,
-    "effective_param_capacity": 1136
+    "frozen_locked": 19,
+    "effective_param_capacity": 1296
   },
+  "death_learning_lessons": [
+    {
+      "death_no": 1,
+      "step": 217,
+      "level": 5,
+      "diagnosis": "LIFE_LOST_ENERGY",
+      "last_pos": [
+        37,
+        41
+      ],
+      "new_trap_portals": [],
+      "healed_inert_batteries": 0,
+      "unreachable_goals": [],
+      "traj_len": 10
+    },
+    {
+      "death_no": 2,
+      "step": 455,
+      "level": 7,
+      "diagnosis": "LIFE_LOST_ENERGY",
+      "last_pos": [
+        37,
+        11
+      ],
+      "new_trap_portals": [],
+      "healed_inert_batteries": 1,
+      "unreachable_goals": [],
+      "traj_len": 5
+    },
+    {
+      "death_no": 3,
+      "step": 500,
+      "level": 7,
+      "diagnosis": "PORTAL_TRAP_LOOP",
+      "last_pos": [
+        12,
+        36
+      ],
+      "new_trap_portals": [
+        [
+          [
+            32,
+            31
+          ],
+          "ACTION4"
+        ]
+      ],
+      "healed_inert_batteries": 0,
+      "unreachable_goals": [],
+      "traj_len": 6
+    },
+    {
+      "death_no": 4,
+      "step": 539,
+      "level": 7,
+      "diagnosis": "PORTAL_TRAP_LOOP",
+      "last_pos": [
+        22,
+        36
+      ],
+      "new_trap_portals": [
+        [
+          [
+            27,
+            41
+          ],
+          "ACTION2"
+        ]
+      ],
+      "healed_inert_batteries": 0,
+      "unreachable_goals": [],
+      "traj_len": 2
+    },
+    {
+      "death_no": 5,
+      "step": 539,
+      "level": 7,
+      "diagnosis": "GAME_OVER_STARVED",
+      "last_pos": null,
+      "new_trap_portals": [],
+      "healed_inert_batteries": 0,
+      "unreachable_goals": [],
+      "traj_len": 0
+    }
+  ],
+  "death_count": 5,
   "discovery_log": [
     "[Step 234] 元胞机发现规律: 坐标(27, 31)(色9) 是【染色机关】(9->14)!",
     "[Step 453] 元胞机发现: 坐标(46, 16)(色11) 暂未引起钥匙/体力变化 (记为待查/无关)",
-    "[Step 645] 元胞机发现: 坐标(46, 16)(色11) 暂未引起钥匙/体力变化 (记为待查/无关)",
-    "[Step 713] 元胞机发现: 坐标(8, 51)(色11) 暂未引起钥匙/体力变化 (记为待查/无关)"
+    "[Step 584] 元胞机发现规律: 坐标(42, 21)(色0) 是【形状变换机关】(已记录 7 条形变边)!",
+    "[Step 586] 元胞机发现规律: 坐标(42, 21)(色0) 是【形状变换机关】(已记录 8 条形变边)!",
+    "[Step 588] 元胞机发现规律: 坐标(42, 21)(色0) 是【形状变换机关】(已记录 9 条形变边)!",
+    "[Step 590] 元胞机发现规律: 坐标(42, 21)(色0) 是【形状变换机关】(已记录 10 条形变边)!",
+    "[Step 594] 元胞机发现规律: 坐标(42, 21)(色0) 是【形状变换机关】(已记录 11 条形变边)!"
   ],
   "policy_genome": {
     "w_unknown_gadget": 3.140924307063899,
@@ -151,28 +217,28 @@
     "portal_probe_bias": 1.0410099517067062,
     "revisit_decay": 1.4296117283439234
   },
-  "final_state": "NOT_FINISHED",
+  "final_state": "WIN",
   "api_cost_cny": 0.0,
   "scorecard": {
     "source_url": null,
     "tags": null,
     "opaque": null,
-    "card_id": "b4634b46-49b4-46a4-a3c7-26764f2c4133",
+    "card_id": "f3eedd94-5321-42f9-b737-86c110058977",
     "api_key": null,
-    "score": 75.0,
+    "score": 99.24701317203616,
     "environments": [
       {
         "id": "ls20-9607627b",
         "runs": [
           {
             "id": null,
-            "guid": "2add7489-807c-4211-9176-969d8098ded9",
-            "score": 75.0,
-            "levels_completed": 6,
-            "actions": 2005,
-            "resets": 5,
-            "state": "GAME_OVER",
-            "completed": false,
+            "guid": "f99a464a-f2a8-4abe-b88a-d749675ab077",
+            "score": 99.24701317203616,
+            "levels_completed": 7,
+            "actions": 609,
+            "resets": 1,
+            "state": "WIN",
+            "completed": true,
             "level_scores": [
               115.0,
               115.0,
@@ -180,7 +246,7 @@
               115.0,
               82.02207191171236,
               115.0,
-              0.0
+              75.54371560835007
             ],
             "level_actions": [
               17,
@@ -189,7 +255,7 @@
               64,
               106,
               114,
-              1610
+              214
             ],
             "level_baseline_actions": [
               22,
@@ -205,21 +271,21 @@
             "message": null
           }
         ],
-        "score": 75.0,
-        "actions": 2005,
-        "levels_completed": 6,
-        "completed": false,
+        "score": 99.24701317203616,
+        "actions": 609,
+        "levels_completed": 7,
+        "completed": true,
         "level_count": 7,
-        "resets": 5
+        "resets": 1
       }
     ],
     "tags_scores": [
       {
         "id": "keyboard",
         "guid": null,
-        "score": 75.0,
-        "levels_completed": 6,
-        "actions": 2005,
+        "score": 99.24701317203616,
+        "levels_completed": 7,
+        "actions": 609,
         "resets": null,
         "state": null,
         "completed": null,
@@ -232,10 +298,10 @@
       }
     ],
     "competition_mode": null,
-    "total_environments_completed": 0,
+    "total_environments_completed": 1,
     "total_environments": 1,
-    "total_levels_completed": 6,
+    "total_levels_completed": 7,
     "total_levels": 7,
-    "total_actions": 2005
+    "total_actions": 609
   }
 }

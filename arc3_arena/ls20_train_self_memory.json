@@ -263,8 +263,8 @@
         }
       ]
     },
-    "LAW_KEY_TRANSFORM_C0_24576": {
-      "law_id": "LAW_KEY_TRANSFORM_C0_24576",
+    "LAW_KEY_TRANSFORM_C0_27255": {
+      "law_id": "LAW_KEY_TRANSFORM_C0_27255",
       "tier": "CONSOLIDATED_LAW",
       "weight": 6.0,
       "redundancy": 3,
@@ -324,8 +324,8 @@
         }
       ]
     },
-    "LAW_ENERGY_REFILL_C11_22026": {
-      "law_id": "LAW_ENERGY_REFILL_C11_22026",
+    "LAW_ENERGY_REFILL_C11_16109": {
+      "law_id": "LAW_ENERGY_REFILL_C11_16109",
       "tier": "CONSOLIDATED_LAW",
       "weight": 6.0,
       "redundancy": 3,
@@ -364,8 +364,8 @@
         }
       ]
     },
-    "LAW_KEY_TRANSFORM_C9_32099": {
-      "law_id": "LAW_KEY_TRANSFORM_C9_32099",
+    "LAW_KEY_TRANSFORM_C9_55198": {
+      "law_id": "LAW_KEY_TRANSFORM_C9_55198",
       "tier": "CONSOLIDATED_LAW",
       "weight": 6.0,
       "redundancy": 3,
@@ -431,8 +431,8 @@
         }
       ]
     },
-    "LAW_KEY_TRANSFORM_C0_62598": {
-      "law_id": "LAW_KEY_TRANSFORM_C0_62598",
+    "LAW_KEY_TRANSFORM_C0_443": {
+      "law_id": "LAW_KEY_TRANSFORM_C0_443",
       "tier": "CONSOLIDATED_LAW",
       "weight": 6.0,
       "redundancy": 3,

@@ -15,7 +15,7 @@
 | **3D 4-DOF Robotic Arm** (zero-shot) | Unmodified `45`-float v2.1 genome + IK/PD/gravity | **`9H / 33C`** (`45` floats) | 50 eps: **`100.0%`** clean / **`94.0%`** kick+noise / **`88.0%`** double-kick+slip+noise |
 | **JEPA v4.1** (no `argmax`, emergent attention) | Colab Tesla T4 · `2048×680` | `Attn 6H/22C + Motor 10H/37C` (`79` floats) | **`100.0%` grasp selectivity** / `66.0%` clean / **`82.0%`** kick-1 / **`84.0%`** kick-2 / **zero-shot `6L=46%`, `8L=41%`** |
 | **ARC-AGI-1 Growing NCA** (official `fchollet/ARC-AGI`) | Colab Tesla T4 (`41s` batch) + local CPU | **`0H/1C ~ 2H/8C`** | **`11 / 13` TRUE PASS** (`pred == target` exact match; initial `7/8` + NCA v2 `+4`) |
-| **ARC-AGI-3 `ls20-9607627b`** (interactive, 7 levels) | Local CPU (`~12–15s`/run), **`¥0.00` API** | `InstinctMemoryBank`: **`155` redundant slots** (`45` frozen) + `8` plastic synapses | **Bone-etched retrain: `7 / 7 WIN` · `580` steps (`0` resets, `1.34×` human)** · Strict 0-prior `Train(1-4)→Test(5-7)`: **`6/7` (`Lv1–6 = 391` vs human `590`, `1.51×`)** |
+| **ARC-AGI-3 `ls20-9607627b`** (interactive, 7 levels) | Local CPU (`~12–15s`/run), **`¥0.00` API** | `InstinctMemoryBank` + `EpisodicDeathBuffer` | **ALL 3 protocols `7 / 7 WIN` & beat human `776`!** Pure `0`-prior: **`685` (`1.13×`)** · `0`-prior `Train(1-4)→Test(5-7)`: **`608` (`1.28×`)** · Bone-etched retrain: **`580` (`1.34×`, `0` resets)** |
 
 *(Full honest audit including failed cases, evaluation bug postmortems, and exact prior boundaries is documented in [`CASEBOOK.md`](CASEBOOK.md) and [`arc3_arena/LS20_FULL_CASEBOOK.md`](arc3_arena/LS20_FULL_CASEBOOK.md).)*
 
@@ -25,18 +25,18 @@
 
 Interactive `ls20` (`64×64` pixels, 16 colors, pure keyboard `ACTION1..4`, **7 levels**, official human baseline `[22, 123, 73, 84, 96, 192, 186]` = **`776` steps**) was evaluated strictly **black-box** through official `arc_agi.Arcade().make("ls20")` scorecards — **never reading `ls20.py`**, **`¥0.00` API cost**, **local CPU only**.
 
-![ARC-AGI-3 ls20 7/7 WIN Demo](arc3_arena/ls20_nca_dual_brain.gif)
+![ARC-AGI-3 ls20 Pure 0-Prior Death-Learning 7/7 WIN](arc3_arena/ls20_cold_deathlearn_7of7.gif)
 
-### 1. Three-Protocol Verified Benchmark (All Official Scorecards Closed)
+### 1. Triple `7 / 7 WIN` Grand Slam (All Official Scorecards Closed, All Beat Human `776`!)
 
-| Protocol | Prior Rules Loaded | Official Scorecard ID | Cleared | Level Splits (`Lv1..Lv7`) | Total Steps | vs Human Baseline |
-|----------|--------------------|----------------------|---------|---------------------------|-------------|-------------------|
+| Protocol | Prior Rules Loaded | Official Scorecard ID | Cleared | Level Splits (`Lv1..Lv7` winning lives) | Total Steps | vs Human `776` |
+|----------|--------------------|----------------------|---------|----------------------------------------|-------------|----------------|
 | **Human Baseline** | Zero prior | Official median | `7 / 7` | `[22, 123, 73, 84, 96, 192, 186]` | **`776`** | `1.00×` |
-| **Pure `0`-Prior Cold-Start (single run)** | **None** (`0` rules, `0` training) | `ecd5165c-9296-4589-a89b-c80f0c19eac7` | `6 / 7` | `[13, 97, 49, 89, 106, 114, —]` | `Lv1–6: 468` (budget `2000`) | `Lv1–6`: **`20.7%` faster (`1.26×`)** while learning live |
-| **Strict `0`-Prior `Train(Lv1–4) → Test(Lv5–7)`** | Only self-discovered rules from `Lv1–4` (`0` manual edits) | `b4634b46-49b4-46a4-a3c7-26764f2c4133` | `6 / 7` | `[13, 45, 49, 64, 106*, 114*, —]` | `Lv1–6: 391` (budget `2000`) | `Lv1–6`: **`33.7%` faster (`1.51×`)** on unseen `Lv5–6`* |
-| **Bone-Etched Retrain (`pop=5, gens=3`, 15 runs)** | Self-discovered `ls20_physics_priors.json` + `ls20_instinct_memory.json` | `5de0d50a-e32c-467a-8d0e-38a496613f9a` | **`7 / 7 WIN`** (`14/15` runs!) | **`[13, 45, 49, 64, 172, 114, 119]`** | **`580`** (`0` resets, **2 lives left**) | **`25.3%` faster (`1.34×`)**; Lv7 **`36.0%` faster**! |
+| **① Pure `0`-Prior Single-Run (`EpisodicDeathBuffer`)** | **None** (`0` rules, `0` pre-training) | `a4faed8a-43d1-43ea-9fe2-f935cc129a2d` *(GIF run: `96a56099-...`, `704` steps)* | **`7 / 7 WIN`** | `[13, 97, 49, 89, 106, 114, 69]` | **`685`** (`1` reset) | **`11.7%` faster (`1.13×`)** |
+| **② Strict `0`-Prior `Train(Lv1–4) → Unseen Test(Lv5–7)`** | Only self-discovered rules from `Lv1–4` (`0` manual edits) | `f3eedd94-5321-42f9-b737-86c110058977` | **`7 / 7 WIN`** | `[13, 45, 49, 64, 106*, 114*, 69*]` | **`608`** (`1` reset) | **`21.6%` faster (`1.28×`)** |
+| **③ Bone-Etched Retrain (`pop=5, gens=3`, 15 runs)** | Self-discovered `ls20_physics_priors.json` + `ls20_instinct_memory.json` | `5de0d50a-e32c-467a-8d0e-38a496613f9a` | **`7 / 7 WIN`** (`14/15` runs!) | **`[13, 45, 49, 64, 172, 114, 119]`** | **`580`** (`0` resets) | **`25.3%` faster (`1.34×`)** |
 
-*(Baseline retrain showcase `obs=16, panic=0.33` also cleared **`7 / 7 WIN` · `0` resets · `632` steps** (`18.6%` faster than human). Full logs in [`arc3_arena/ls20_pinca_7of7_evo_report.json`](arc3_arena/ls20_pinca_7of7_evo_report.json), [`arc3_arena/ls20_nca_report.json`](arc3_arena/ls20_nca_report.json), and [`arc3_arena/ls20_traintest_summary.json`](arc3_arena/ls20_traintest_summary.json).)*
+*(Note: `*` = unseen test levels `Lv5–7` in protocol ②; `Lv7` winning life took just **`69` steps** vs human `186` (**`62.9%` faster**, finishing with **all 3 lives left!**). Full logs in [`arc3_arena/ls20_cold_deathlearn_report.json`](arc3_arena/ls20_cold_deathlearn_report.json), [`arc3_arena/ls20_traintest_summary.json`](arc3_arena/ls20_traintest_summary.json), [`arc3_arena/ls20_pinca_7of7_evo_report.json`](arc3_arena/ls20_pinca_7of7_evo_report.json), and [`arc3_arena/ls20_nca_report.json`](arc3_arena/ls20_nca_report.json).)*
 
 ### 2. Per-Level Breakdown (Retrained Champion `580` Steps vs Human `776`)
 
@@ -68,7 +68,8 @@ To avoid any overclaiming, our `ls20` architecture separates three distinct laye
 1. **Self-discovered from black-box pixel diffs** (never reading `ls20.py`): `rot90_cw`, `+84px` refill, 4-color cycle, `13` shape transitions, per-level drain rates (`2/4 px`), `color 1` slingshot/portal edges, moving orbit periods (`P=4/8`), and Lv7 fog maps.
 2. **Engineered general Python cognition modules** (no game-specific coordinates or rules hardcoded, but written by us after black-box debugging): chemical-wave BFS, Pareto Dijkstra, `C4` equivariance matcher, `MovingGadgetTracker` + `spacetime_wave_bfs`, `detect_portal_entries`, multi-lock goal pruning, `FogOfWarCognitiveMap`, and `InstinctMemoryBank`.
 3. **Evolved by Death-Drive selection**: the **8 plastic scalar policy synapses** (e.g., evolving `energy_panic_ratio: 0.33 → 0.15` and `orbit_obs_steps: 16 → 19` cut Lv7 from `171` to `119` steps!).
-- **Open gap**: Both pure `0`-prior single-run and strict `Train(Lv1–4)→Test(Lv5–7)` hit **`6/7`** (`391` / `468` steps on `Lv1–6`, beating human by `33.7%` / `20.7%`), while the `Lv7` fog-level clear under zero pre-discovered Lv7 shape/refill priors still needs a cleaner episodic death/reset consolidation loop (**`EpisodicDeathBuffer`**, documented in [`arc3_arena/LS20_FULL_CASEBOOK.md`](arc3_arena/LS20_FULL_CASEBOOK.md)).
+- **What cracked `Lv7` under pure `0`-prior**: **`EpisodicDeathBuffer`** (learning from every death/reset — purging falsely `INERT`-labeled yellow batteries, promoting fatal trap portals to `BONE_INSTINCT`), **progressive fog frontier lighting** (`160→80→25 px`), **`remembered_refills` across respawns**, **fog moving-sprite dedup**, and **Law #14 (`Locked-Door ≠ Wall`)** (preventing a locked goal door bumped with the wrong key from being blacklisted in `blocked_edges`!).
+- **Open gap**: Our general Python cognition framework (`CausalRuleCA`, chemical/spacetime BFS, `FogOfWarCognitiveMap`, `EpisodicDeathBuffer`) is still engineered code rather than randomly initialized end-to-end neurons; next up is testing this exact same black-box agent **zero-shot on unseen ARC-AGI-3 games** beyond `ls20`.
 
 ---
 
@@ -147,7 +148,7 @@ Open [`index.html`](index.html) directly in any browser to drag `J`, `E`, `P`, `
 ## Honest Scope & Limitations
 
 - The JEPA/arm/ARC-AGI-1 controllers are **minimalist sparse grown brains** (`4–79` floats), **not** large language models or general-purpose vision encoders.
-- On ARC-AGI-3, **only `ls20-9607627b` has been solved (`7/7` bone-etched, `6/7` strict `0`-prior / unseen-test)**; broader generalization across many unseen ARC-AGI-3 games and end-to-end `EpisodicDeathBuffer` rule discovery from raw resets remain active next steps.
+- On ARC-AGI-3, **all three `ls20-9607627b` protocols now clear `7/7 WIN` faster than human baseline (`776` steps): `685` pure `0`-prior / `608` strict `Train(1-4)→Test(5-7)` / `580` bone-etched retrain**; broader generalization across **other unseen ARC-AGI-3 games** remains the next milestone.
 - All game files (`environment_files/`) are strictly excluded via `.gitignore` and never read by the agent.
 
 ## Citation & License

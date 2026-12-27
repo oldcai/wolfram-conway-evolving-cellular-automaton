@@ -1382,6 +1382,132 @@ class InstinctMemoryBank:
 
 
 # ---------------------------------------------------------------------------
+# Episodic Death Buffer ("死中学" / Learn-From-Death & Reset Distillation!)
+# ---------------------------------------------------------------------------
+
+class EpisodicDeathBuffer:
+    """
+    Records the last K steps prior to every life loss / GAME_OVER / reset, diagnoses the
+    exact failure cause, distills reusable lessons into `InstinctMemoryBank` (promoting
+    repeated traps to highest-weight `DANGER_INSTINCT` = 10.0 x 5 slots!), and guides
+    the very next life away from repeating the same fatal mistake!
+    """
+
+    def __init__(self, maxlen: int = 16):
+        self.recent: collections.deque = collections.deque(maxlen=maxlen)
+        self.death_count: int = 0
+        self.death_positions: collections.Counter = collections.Counter()
+        self.portal_death_hits: collections.Counter = collections.Counter()
+        self.trap_portals: Set[Tuple[Tuple[int, int], str]] = set()
+        self.lessons: List[Dict] = []
+
+    def reset_level(self) -> None:
+        self.recent.clear()
+        self.death_positions.clear()
+        self.portal_death_hits.clear()
+        self.trap_portals.clear()
+
+    def record(
+        self,
+        step: int,
+        pos: Tuple[int, int],
+        act: str,
+        new_pos: Tuple[int, int],
+        key_before: Optional[Pattern],
+        key_after: Optional[Pattern],
+        e_before: int,
+        e_after: int,
+        event: str,
+    ) -> None:
+        self.recent.append({
+            "step": step,
+            "pos": pos,
+            "act": act,
+            "new_pos": new_pos,
+            "key_changed": key_before != key_after,
+            "e_delta": e_after - e_before,
+            "event": event,
+        })
+
+    def distill_on_death(
+        self,
+        step: int,
+        level_idx: int,
+        cause: str,
+        memory_bank: InstinctMemoryBank,
+        unreachable_goals: List[Tuple[int, int]],
+        rule_ca: CausalRuleCA,
+        verbose: bool = True,
+    ) -> Dict:
+        self.death_count += 1
+        traj = list(self.recent)
+        last_pos = traj[-1]["pos"] if traj else None
+        if last_pos is not None:
+            self.death_positions[last_pos] += 1
+
+        # 1) Detect repeated portal/slingshot trap loops leading to death
+        new_traps = []
+        for ev in traj:
+            if ev["event"] == "PORTAL":
+                edge = (ev["pos"], ev["act"])
+                self.portal_death_hits[edge] += 1
+                if self.portal_death_hits[edge] >= 2 and edge not in self.trap_portals:
+                    self.trap_portals.add(edge)
+                    new_traps.append(edge)
+                    memory_bank.write(
+                        f"DANGER_PORTAL_LV{level_idx}_{edge[0][0]}_{edge[0][1]}_{edge[1]}",
+                        {"edge": [list(edge[0]), edge[1]], "reason": "repeated_death_loop"},
+                        tier="BONE_INSTINCT",
+                        frozen=True,
+                        confirmations=self.portal_death_hits[edge],
+                    )
+
+        # 2) Purge bogus INERT classifications on color-11 energy batteries!
+        healed_batteries = 0
+        for sig, r in list(rule_ca.rules.items()):
+            if r["color"] == 11 and r["kind"] == "INERT":
+                del rule_ca.rules[sig]
+                healed_batteries += 1
+
+        # 3) Classify exact root cause & emit distilled rule!
+        if unreachable_goals:
+            diagnosis = "UNREACHABLE_GOAL_CORRIDOR"
+            memory_bank.reinforce(
+                f"DEATH_LESSON_LV{level_idx}_GOAL_CORRIDOR",
+                {"goals": [list(g) for g in unreachable_goals], "action": "probe_unlit_corridor_toward_goal"},
+                auto_freeze_at=1,
+            )
+        elif new_traps:
+            diagnosis = "PORTAL_TRAP_LOOP"
+        elif last_pos is not None and self.death_positions[last_pos] >= 2:
+            diagnosis = "REPEATED_DEAD_ZONE"
+        else:
+            diagnosis = cause
+
+        lesson = {
+            "death_no": self.death_count,
+            "step": step,
+            "level": level_idx,
+            "diagnosis": diagnosis,
+            "last_pos": list(last_pos) if last_pos else None,
+            "new_trap_portals": [[list(e[0]), e[1]] for e in new_traps],
+            "healed_inert_batteries": healed_batteries,
+            "unreachable_goals": [list(g) for g in unreachable_goals],
+            "traj_len": len(traj),
+        }
+        self.lessons.append(lesson)
+        if verbose:
+            print(
+                f"  [死中学复盘 #{self.death_count} @ step {step} · Lv{level_idx}] "
+                f"死因={diagnosis} | 死前位置={last_pos} | 新陷阱边={len(new_traps)} | "
+                f"修复误标电池={healed_batteries} | 不可达目标={unreachable_goals}",
+                flush=True,
+            )
+        self.recent.clear()
+        return lesson
+
+
+# ---------------------------------------------------------------------------
 # Evolving Death-Drive Microbrain (0 initial hidden weights -> redundant genome)
 # ---------------------------------------------------------------------------
 
@@ -1822,18 +1948,25 @@ def run_campaign(
         p_edges: Dict[Tuple[Tuple[int, int], str], Tuple[int, int]],
         gs: List[Dict],
         visited_frontiers: Set[Tuple[int, int]],
+        trap_portals: Optional[Set[Tuple[Tuple[int, int], str]]] = None,
     ) -> Optional[Tuple[Tuple[int, int], List[str]]]:
-        """BFS through known lit terrain to the nearest cell adjacent to unseen `-1` fog!"""
+        """
+        BFS through known lit terrain to:
+        1) First: approach any currently UNREACHABLE known goal (lights up the last dark corridor!),
+        2) Otherwise: visit the best cell adjacent to unseen `-1` fog (progressive threshold 160 -> 80 -> 25).
+        """
         sr, sc = start
         q = collections.deque([(sr, sc, [])])
         seen = {(sr, sc)}
-        best = None
+        reachable_cells: List[Tuple[int, int, List[str]]] = []
         while q:
             r, c, path = q.popleft()
-            if len(path) >= 24:
+            if len(path) >= 28:
                 continue
             for an, (dr, dc) in a_delta.items():
                 if ((r, c), an) in b_edges:
+                    continue
+                if trap_portals and ((r, c), an) in trap_portals:
                     continue
                 if ((r, c), an) in p_edges:
                     nr, nc = p_edges[((r, c), an)]
@@ -1845,24 +1978,52 @@ def run_campaign(
                     continue
                 if (nr, nc) in seen:
                     continue
-                # If stepping into a cell adjacent to unseen fog (`cmap` has -1 inside radius 12 around nr,nc)
                 if walkable_cell(mfr, nr, nc, (nr, nc), gs):
-                    patch = cmap[max(0, nr - 14):min(60, nr + 15), max(0, nc - 14):min(64, nc + 15)]
-                    unseen_n = int(np.sum(patch < 0))
-                    # Ignore pure black outside HUD/walls — require substantial unseen region and not tried!
-                    if unseen_n >= 160 and (nr, nc) not in visited_frontiers:
-                        score = unseen_n - len(path) * 18
-                        if best is None or score > best[0]:
-                            best = (score, (nr, nc), path + [an])
+                    npath = path + [an]
                     seen.add((nr, nc))
-                    q.append((nr, nc, path + [an]))
-        return (best[1], best[2]) if best else None
+                    reachable_cells.append((nr, nc, npath))
+                    q.append((nr, nc, npath))
+
+        # Priority 1: Progressive unseen-fog frontier (160 -> 80 -> 25 px unseen!)
+        for min_unseen in (160, 80, 25):
+            best = None
+            for (nr, nc, npath) in reachable_cells:
+                if (nr, nc) in visited_frontiers:
+                    continue
+                patch = cmap[max(0, nr - 14):min(60, nr + 15), max(0, nc - 14):min(64, nc + 15)]
+                unseen_n = int(np.sum(patch < 0))
+                if unseen_n >= min_unseen:
+                    # Extra bonus if close to any known goal (lights up the final corridor to the door!)
+                    g_bonus = 0
+                    if gs:
+                        d_goal = min(abs(nr - g["rc"][0]) + abs(nc - g["rc"][1]) for g in gs)
+                        g_bonus = max(0, 60 - d_goal * 2)
+                    score = unseen_n + g_bonus - len(npath) * 16
+                    if best is None or score > best[0]:
+                        best = (score, (nr, nc), npath)
+            if best is not None:
+                return (best[1], best[2])
+
+        # Priority 2: Closest unvisited cell approaching any known goal (even if mostly lit!)
+        if gs:
+            best_g = None
+            for (nr, nc, npath) in reachable_cells:
+                if (nr, nc) in visited_frontiers:
+                    continue
+                d_goal = min(abs(nr - g["rc"][0]) + abs(nc - g["rc"][1]) for g in gs)
+                score = -d_goal * 5 - len(npath)
+                if best_g is None or score > best_g[0]:
+                    best_g = (score, (nr, nc), npath)
+            if best_g is not None:
+                return (best_g[1], best_g[2])
+        return None
 
     is_fog_level = _is_fog_frame(fr)
     cog_map = np.full((60, 64), -1, dtype=np.int16)
     fog_visited_cells: Set[Tuple[int, int]] = set()
     remembered_refills: Dict[Tuple[int, int], Dict] = {}
     consumed_refills_this_life: Set[Tuple[int, int]] = set()
+    death_buffer = EpisodicDeathBuffer(maxlen=16)
     fog_reported_pct = 0
     if is_fog_level and cur_p:
         _update_cog_map(cog_map, fr, cur_p)
@@ -1900,6 +2061,13 @@ def run_campaign(
             break
         if obs.state == GameState.GAME_OVER:
             resets += 1
+            unreach_gs = []
+            if is_fog_level and persistent_goals:
+                _mfr_tmp = _build_merged_fr(cog_map, fr)
+                for _grc, _gg in persistent_goals.items():
+                    if chemical_wave_bfs(_mfr_tmp, cur_p, _grc, action_delta, blocked_edges, list(persistent_goals.values()), goal_tol=2, portal_edges=portal_edges) is None:
+                        unreach_gs.append(_grc)
+            death_buffer.distill_on_death(step, int(obs.levels_completed) + 1, "GAME_OVER_STARVED", memory_bank, unreach_gs, rule_ca, verbose=verbose)
             if verbose:
                 print(f"💀 [死亡 GAME_OVER @ step {step}] 保留全部已学规律({len(rule_ca.rules)}类)与墙记忆，重开第 {obs.levels_completed+1} 关!", flush=True)
             obs = env.reset()
@@ -2330,9 +2498,12 @@ def run_campaign(
                     gadget_visits[gd["rc"]] += 1
 
             # Priority B2 (LAW #13): On a Fog-of-War level, actively explore unseen frontier regions
-            # using the persistent cognitive map `cog_map` before resorting to local wander!
+            # using the persistent cognitive map `cog_map` (and avoiding death-trap portals!)
             if not cur_path and is_fog_level:
-                fr_res = _pick_fog_frontier(cog_map, plan_fr, pos, action_delta, blocked_edges, portal_edges, goals, fog_visited_cells)
+                fr_res = _pick_fog_frontier(
+                    cog_map, plan_fr, pos, action_delta, blocked_edges, portal_edges, goals,
+                    fog_visited_cells, trap_portals=death_buffer.trap_portals,
+                )
                 if fr_res is not None:
                     ftgt, fpath = fr_res
                     fog_visited_cells.add(ftgt)
@@ -2480,6 +2651,7 @@ def run_campaign(
             fog_visited_cells.clear()
             remembered_refills.clear()
             consumed_refills_this_life.clear()
+            death_buffer.reset_level()
             fog_reported_pct = 0
             if is_fog_level and cur_p:
                 _update_cog_map(cog_map, fr, cur_p)
@@ -2495,6 +2667,13 @@ def run_campaign(
 
         # Detect lost life / respawn (energy jumped up AND lives decreased!)
         if new_lives < prev_lives:
+            death_buffer.record(step, prev_pos, act_name, new_pos, prev_key, new_key, prev_e, new_e, "LIFE_LOST")
+            unreach_gs = []
+            if is_fog_level and goals:
+                for _gg in goals:
+                    if chemical_wave_bfs(plan_fr, prev_pos, _gg["rc"], action_delta, blocked_edges, goals, goal_tol=2, portal_edges=portal_edges) is None:
+                        unreach_gs.append(_gg["rc"])
+            death_buffer.distill_on_death(step, int(obs.levels_completed) + 1, "LIFE_LOST_ENERGY", memory_bank, unreach_gs, rule_ca, verbose=verbose)
             if verbose:
                 print(f"  [掉命 @ step {step}] 剩余生命 {new_lives} (体力归零重置位置，保留记忆!)", flush=True)
             macro_plan.clear()
@@ -2510,9 +2689,22 @@ def run_campaign(
             following_macro = False
             note = f"掉命(剩{new_lives})，保留规则记忆重规划!"
         elif new_pos == prev_pos:
-            # Stationary wall bump!
+            death_buffer.record(step, prev_pos, act_name, new_pos, prev_key, new_key, prev_e, new_e, "WALL")
+            # LAW #14 (Locked-Door vs Wall Distinction):
+            # If the destination cell hits a `goal` box while our key does NOT match, it is a
+            # LOCKED DOOR (passable once key matches!), NOT a permanent brick wall!
+            hits_locked_goal = any(
+                g["bbox"][0] - 2 <= pred_rc[0] <= g["bbox"][2] + 1
+                and g["bbox"][1] - 2 <= pred_rc[1] <= g["bbox"][3] + 1
+                for g in goals
+            )
             if hit_gadget is not None and (new_e > prev_e or (new_key is not None and prev_key is not None and new_key != prev_key)):
                 pass
+            elif hits_locked_goal:
+                cur_path.clear()
+                macro_plan.clear()
+                following_macro = False
+                note = f"锁门未开(钥匙不匹配)，不拉黑! ({prev_pos}, {act_name})"
             else:
                 blocked_edges.add((prev_pos, act_name))
                 cur_path.clear()
@@ -2520,6 +2712,7 @@ def run_campaign(
                 following_macro = False
                 note = f"撞墙记住阻断 ({prev_pos}, {act_name})"
         elif abs(new_pos[0] - pred_rc[0]) > 2 or abs(new_pos[1] - pred_rc[1]) > 2:
+            death_buffer.record(step, prev_pos, act_name, new_pos, prev_key, new_key, prev_e, new_e, "PORTAL")
             # Discovered a WORMHOLE / TELEPORT / BOUNCE portal!
             last_tick_advanced = True
             tested_portal_entries.add((prev_pos, act_name))
@@ -2604,6 +2797,8 @@ def run_campaign(
         "level_splits": level_splits,
         "discovered_rules": rule_ca.summary(),
         "instinct_memory_stats": memory_bank.stats(),
+        "death_learning_lessons": death_buffer.lessons,
+        "death_count": death_buffer.death_count,
         "discovery_log": rule_ca.discovery_log,
         "policy_genome": genome.w,
         "final_state": obs.state.name,

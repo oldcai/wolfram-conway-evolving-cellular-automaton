@@ -2,7 +2,7 @@
   "game": "ls20-9607627b",
   "protocol": "Strict Zero-Prior Train(Lv1-4) -> Frozen Unseen Test(Lv5-7) + Pure 0-Prior Full Run",
   "api_cost_cny": 0.0,
-  "elapsed_sec": 384.7,
+  "elapsed_sec": 110.0,
   "human_baseline_splits": [
     22,
     123,
@@ -136,37 +136,39 @@
     }
   },
   "test_frozen_full_run": {
-    "levels_completed": 6,
+    "levels_completed": 7,
     "win_levels": 7,
-    "total_steps": 2000,
-    "resets": 5,
-    "final_state": "NOT_FINISHED",
+    "total_steps": 608,
+    "resets": 1,
+    "final_state": "WIN",
     "splits": [
       13,
       45,
       49,
       64,
       106,
-      114
+      114,
+      69
     ],
-    "unseen_lv5_7_steps": 220,
+    "unseen_lv5_7_steps": 289,
     "human_lv5_7_steps": 474,
-    "scorecard_id": "b4634b46-49b4-46a4-a3c7-26764f2c4133"
+    "scorecard_id": "f3eedd94-5321-42f9-b737-86c110058977"
   },
   "pure_zero_prior_full_run": {
-    "levels_completed": 6,
+    "levels_completed": 7,
     "win_levels": 7,
-    "total_steps": 2000,
-    "resets": 5,
-    "final_state": "NOT_FINISHED",
+    "total_steps": 685,
+    "resets": 1,
+    "final_state": "WIN",
     "splits": [
       13,
       97,
       49,
       89,
       106,
-      114
+      114,
+      69
     ],
-    "scorecard_id": "d95a859a-dbdf-4c5a-a797-80df296da8f3"
+    "scorecard_id": "a4faed8a-43d1-43ea-9fe2-f935cc129a2d"
   }
 }

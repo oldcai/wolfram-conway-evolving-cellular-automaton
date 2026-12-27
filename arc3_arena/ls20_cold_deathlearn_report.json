@@ -1,0 +1,348 @@
+{
+  "game": "ls20",
+  "brain": "Death-Drive Neural CA (InstinctMemoryBank + Rule Self-Discovery) × AGY Meta-Brain",
+  "levels_completed": 7,
+  "win_levels": 7,
+  "total_steps": 704,
+  "resets": 1,
+  "level_splits": [
+    {
+      "level": 1,
+      "steps_used": 13,
+      "total_step": 17,
+      "rules_known": 1,
+      "bone_slots": 41
+    },
+    {
+      "level": 2,
+      "steps_used": 97,
+      "total_step": 114,
+      "rules_known": 2,
+      "bone_slots": 44
+    },
+    {
+      "level": 3,
+      "steps_used": 49,
+      "total_step": 163,
+      "rules_known": 3,
+      "bone_slots": 47
+    },
+    {
+      "level": 4,
+      "steps_used": 89,
+      "total_step": 252,
+      "rules_known": 4,
+      "bone_slots": 50
+    },
+    {
+      "level": 5,
+      "steps_used": 106,
+      "total_step": 358,
+      "rules_known": 4,
+      "bone_slots": 53
+    },
+    {
+      "level": 6,
+      "steps_used": 133,
+      "total_step": 491,
+      "rules_known": 4,
+      "bone_slots": 59
+    },
+    {
+      "level": 7,
+      "steps_used": 69,
+      "total_step": 704,
+      "rules_known": 4,
+      "bone_slots": 69
+    }
+  ],
+  "discovered_rules": [
+    {
+      "id": 0,
+      "color": 0,
+      "kind": "KEY_TRANSFORM",
+      "top_op": "rot90_cw",
+      "color_edges": {},
+      "shape_edges_n": 0,
+      "energy_gain": 0,
+      "visits": 8
+    },
+    {
+      "id": 1,
+      "color": 11,
+      "kind": "ENERGY_REFILL",
+      "top_op": null,
+      "color_edges": {},
+      "shape_edges_n": 0,
+      "energy_gain": 84,
+      "visits": 21
+    },
+    {
+      "id": 2,
+      "color": 9,
+      "kind": "KEY_TRANSFORM",
+      "top_op": "color_edge",
+      "color_edges": {
+        "12": 9,
+        "14": 8,
+        "8": 12,
+        "9": 14
+      },
+      "shape_edges_n": 0,
+      "energy_gain": 0,
+      "visits": 12
+    },
+    {
+      "id": 3,
+      "color": 0,
+      "kind": "KEY_TRANSFORM",
+      "top_op": "shape_edge",
+      "color_edges": {},
+      "shape_edges_n": 11,
+      "energy_gain": 0,
+      "visits": 15
+    }
+  ],
+  "instinct_memory_stats": {
+    "total_laws": 23,
+    "total_redundant_slots": 69,
+    "bone_instincts": 8,
+    "consolidated_laws": 7,
+    "plastic_synapses": 8,
+    "frozen_locked": 15,
+    "effective_param_capacity": 1104
+  },
+  "death_learning_lessons": [
+    {
+      "death_no": 1,
+      "step": 69,
+      "level": 2,
+      "diagnosis": "LIFE_LOST_ENERGY",
+      "last_pos": [
+        32,
+        16
+      ],
+      "new_trap_portals": [],
+      "healed_inert_batteries": 0,
+      "unreachable_goals": [],
+      "traj_len": 1
+    },
+    {
+      "death_no": 2,
+      "step": 294,
+      "level": 5,
+      "diagnosis": "LIFE_LOST_ENERGY",
+      "last_pos": [
+        37,
+        41
+      ],
+      "new_trap_portals": [],
+      "healed_inert_batteries": 0,
+      "unreachable_goals": [],
+      "traj_len": 10
+    },
+    {
+      "death_no": 3,
+      "step": 401,
+      "level": 6,
+      "diagnosis": "LIFE_LOST_ENERGY",
+      "last_pos": [
+        22,
+        46
+      ],
+      "new_trap_portals": [],
+      "healed_inert_batteries": 0,
+      "unreachable_goals": [],
+      "traj_len": 1
+    },
+    {
+      "death_no": 4,
+      "step": 551,
+      "level": 7,
+      "diagnosis": "LIFE_LOST_ENERGY",
+      "last_pos": [
+        27,
+        21
+      ],
+      "new_trap_portals": [],
+      "healed_inert_batteries": 1,
+      "unreachable_goals": [],
+      "traj_len": 5
+    },
+    {
+      "death_no": 5,
+      "step": 596,
+      "level": 7,
+      "diagnosis": "PORTAL_TRAP_LOOP",
+      "last_pos": [
+        12,
+        36
+      ],
+      "new_trap_portals": [
+        [
+          [
+            32,
+            31
+          ],
+          "ACTION4"
+        ]
+      ],
+      "healed_inert_batteries": 0,
+      "unreachable_goals": [],
+      "traj_len": 6
+    },
+    {
+      "death_no": 6,
+      "step": 635,
+      "level": 7,
+      "diagnosis": "PORTAL_TRAP_LOOP",
+      "last_pos": [
+        22,
+        36
+      ],
+      "new_trap_portals": [
+        [
+          [
+            27,
+            41
+          ],
+          "ACTION2"
+        ]
+      ],
+      "healed_inert_batteries": 0,
+      "unreachable_goals": [],
+      "traj_len": 2
+    },
+    {
+      "death_no": 7,
+      "step": 635,
+      "level": 7,
+      "diagnosis": "GAME_OVER_STARVED",
+      "last_pos": null,
+      "new_trap_portals": [],
+      "healed_inert_batteries": 0,
+      "unreachable_goals": [],
+      "traj_len": 0
+    }
+  ],
+  "death_count": 7,
+  "discovery_log": [
+    "[Step 10] 元胞机发现规律: 坐标(32, 21)(色0) 是【几何变换机关: rot90_cw】!",
+    "[Step 29] 元胞机发现规律: 坐标(17, 16)(色11) 是【体力补给站】(+44px)!",
+    "[Step 47] 元胞机发现规律: 坐标(52, 41)(色11) 是【体力补给站】(+68px)!",
+    "[Step 91] 元胞机发现规律: 坐标(52, 41)(色11) 是【体力补给站】(+84px)!",
+    "[Step 131] 元胞机发现规律: 坐标(47, 31)(色9) 是【染色机关】(12->9)!",
+    "[Step 183] 元胞机发现规律: 坐标(32, 26)(色0) 是【形状变换机关】(已记录 1 条形变边)!",
+    "[Step 185] 元胞机发现规律: 坐标(32, 26)(色0) 是【形状变换机关】(已记录 2 条形变边)!",
+    "[Step 187] 元胞机发现规律: 坐标(32, 26)(色0) 是【形状变换机关】(已记录 3 条形变边)!",
+    "[Step 189] 元胞机发现规律: 坐标(32, 26)(色0) 是【形状变换机关】(已记录 4 条形变边)!",
+    "[Step 191] 元胞机发现规律: 坐标(32, 26)(色0) 是【形状变换机关】(已记录 5 条形变边)!",
+    "[Step 193] 元胞机发现规律: 坐标(32, 26)(色0) 是【形状变换机关】(已记录 6 条形变边)!",
+    "[Step 212] 元胞机发现规律: 坐标(32, 36)(色9) 是【染色机关】(14->8)!",
+    "[Step 214] 元胞机发现规律: 坐标(32, 36)(色9) 是【染色机关】(8->12)!",
+    "[Step 311] 元胞机发现规律: 坐标(27, 31)(色9) 是【染色机关】(9->14)!",
+    "[Step 545] 元胞机发现: 坐标(46, 16)(色11) 暂未引起钥匙/体力变化 (记为待查/无关)",
+    "[Step 680] 元胞机发现规律: 坐标(42, 21)(色0) 是【形状变换机关】(已记录 7 条形变边)!",
+    "[Step 682] 元胞机发现规律: 坐标(42, 21)(色0) 是【形状变换机关】(已记录 8 条形变边)!",
+    "[Step 684] 元胞机发现规律: 坐标(42, 21)(色0) 是【形状变换机关】(已记录 9 条形变边)!",
+    "[Step 686] 元胞机发现规律: 坐标(42, 21)(色0) 是【形状变换机关】(已记录 10 条形变边)!",
+    "[Step 690] 元胞机发现规律: 坐标(42, 21)(色0) 是【形状变换机关】(已记录 11 条形变边)!"
+  ],
+  "policy_genome": {
+    "w_unknown_gadget": 2.0,
+    "w_energy_urgency": 2.0,
+    "w_step_cost": 0.08,
+    "w_key_sim": 1.2,
+    "energy_panic_ratio": 0.22,
+    "orbit_obs_steps": 18.0,
+    "portal_probe_bias": 1.0,
+    "revisit_decay": 0.9
+  },
+  "final_state": "WIN",
+  "api_cost_cny": 0.0,
+  "scorecard": {
+    "source_url": null,
+    "tags": null,
+    "opaque": null,
+    "card_id": "96a56099-25c1-4d8e-bdb7-cd1f9c517f1c",
+    "api_key": null,
+    "score": 95.5441076947335,
+    "environments": [
+      {
+        "id": "ls20-9607627b",
+        "runs": [
+          {
+            "id": null,
+            "guid": "51f45d97-dce8-4dec-ad26-2fa41e489880",
+            "score": 95.5441076947335,
+            "levels_completed": 7,
+            "actions": 705,
+            "resets": 1,
+            "state": "WIN",
+            "completed": true,
+            "level_scores": [
+              115.0,
+              115.0,
+              115.0,
+              89.07966165888145,
+              82.02207191171236,
+              115.0,
+              75.54371560835007
+            ],
+            "level_actions": [
+              17,
+              97,
+              49,
+              89,
+              106,
+              133,
+              214
+            ],
+            "level_baseline_actions": [
+              22,
+              123,
+              73,
+              84,
+              96,
+              192,
+              186
+            ],
+            "number_of_levels": null,
+            "number_of_environments": null,
+            "message": null
+          }
+        ],
+        "score": 95.5441076947335,
+        "actions": 705,
+        "levels_completed": 7,
+        "completed": true,
+        "level_count": 7,
+        "resets": 1
+      }
+    ],
+    "tags_scores": [
+      {
+        "id": "keyboard",
+        "guid": null,
+        "score": 95.5441076947335,
+        "levels_completed": 7,
+        "actions": 705,
+        "resets": null,
+        "state": null,
+        "completed": null,
+        "level_scores": null,
+        "level_actions": null,
+        "level_baseline_actions": null,
+        "number_of_levels": 7,
+        "number_of_environments": 1,
+        "message": null
+      }
+    ],
+    "competition_mode": null,
+    "total_environments_completed": 1,
+    "total_environments": 1,
+    "total_levels_completed": 7,
+    "total_levels": 7,
+    "total_actions": 705
+  }
+}

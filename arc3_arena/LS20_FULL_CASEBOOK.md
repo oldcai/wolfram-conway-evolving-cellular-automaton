@@ -167,3 +167,17 @@ flowchart LR
 ```
 
 *(注：如需测试完全零先验冷启动，只需在调用 `run_campaign()` 时传入 `priors_path=None, instinct_bank=None` 即可作为 Round A 基准。)*
+
+---
+
+## 九、最终大满贯更新（`EpisodicDeathBuffer` + 规律 #14 锁门 ≠ 死墙）
+
+按照第七节路线图实装 **`EpisodicDeathBuffer`（“死中学”临终复盘）** 与 **规律 #14（“锁门 ≠ 死墙”，防止拿错误钥匙撞终点门时把门永久拉黑进 `blocked_edges`）** 后，**三大官方计分卡协议全部达成 `7 / 7 WIN` 且全部超越人类基准 `776` 步**：
+
+| 官方协议 | 预加载规律 | 官方 Scorecard ID | 结果 | 分关步数（获胜命） | 总步数 | 相对人类 `776` |
+|----------|------------|-------------------|------|---------------------|--------|----------------|
+| **纯 `0` 先验单局冷启动** | **空库（`0` 规律）** | `a4faed8a-43d1-43ea-9fe2-f935cc129a2d` *(GIF: `96a56099-...`, `704` 步)* | **`7 / 7 WIN`** | `[13, 97, 49, 89, 106, 114, 69]` | **`685`** (`1` 重置) | **快 `11.7%`（`1.13×`）** |
+| **严格先训后测 `Train(1–4)→Test(5–7)`** | 仅 `Lv1–4` 自发现规律 | `f3eedd94-5321-42f9-b737-86c110058977` | **`7 / 7 WIN`** | `[13, 45, 49, 64, 106*, 114*, 69*]` | **`608`** (`1` 重置) | **快 `21.6%`（`1.28×`）** |
+| **骨刻冗余本能重训版** | 完整骨刻记忆库 | `5de0d50a-e32c-467a-8d0e-38a496613f9a` | **`7 / 7 WIN`** | `[13, 45, 49, 64, 172, 114, 119]` | **`580`** (`0` 重置) | **快 `25.3%`（`1.34×`）** |
+
+*(新增核心产物：[ls20_cold_deathlearn_7of7.gif](./ls20_cold_deathlearn_7of7.gif)、[ls20_cold_deathlearn_report.json](./ls20_cold_deathlearn_report.json)、[ls20_cold_deathlearn_priors.json](./ls20_cold_deathlearn_priors.json)、[ls20_cold_deathlearn_instinct.json](./ls20_cold_deathlearn_instinct.json)。)*
