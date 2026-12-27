@@ -1,5 +1,6 @@
-# 死亡驱力 · JEPA 自组织生长神经网络｜项目案例集（CASEBOOK）
+# 康威-沃尔夫勒姆元胞自动进化机（Wolfram-Conway Evolving Cellular Automaton）｜项目案例集（CASEBOOK）
 
+> **正式全称**：**康威-沃尔夫勒姆元胞自动进化机**（`Wolfram-Conway Evolving Cellular Automaton`，不使用简写）。本项目与 LeCun 的 JEPA 预测编码架构无关；早期目录与脚本中保留 `jepa` 仅因首个玩具任务为整理 `J-E-P-A` 四个字母积木。  
 > **维护规则**：本案例集位于 `./CASEBOOK.md`，记录本项目每一次真实实验、突破、踩坑、根因与部署成果。  
 > **数据原则**：只写真实跑出来、有对应代码/JSON/图像/GIF 可核验的数据；明确区分实测与估算。  
 > **更新日期**：2026-12-27

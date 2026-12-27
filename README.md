@@ -1,9 +1,10 @@
-# Death-Drive JEPA: Self-Organizing Growing Neural Networks from Zero
+# Wolfram-Conway Evolving Cellular Automaton（康威-沃尔夫勒姆元胞自动进化机）
 
 > **Zero backpropagation. Zero gradient descent. Zero initial weights.**  
-> Every neural network in this repository starts at **Generation 0 with `0` hidden neurons, `0` synapses, and `0` weights** — and grows only what it needs to survive under thermodynamic entropy dissipation (**the Death Drive**) and metabolic brain tax.
+> Rooted in **John Conway's** emergent life rules, **Stephen Wolfram's** cellular automata universe, and Darwinian **Death-Drive** entropy dissipation — *NOT* Yann LeCun's gradient-trained JEPA architecture. *(Note: the legacy repository slug and early toy-task filenames retain `jepa` solely because the very first 4-block sorting benchmark arranged the letters `J-E-P-A`.)*
 
-**中文简介**：不走反向传播/梯度下降，也不走“先建过饱和大模型再剪枝压缩”的老路。JEPA 与 ARC-AGI-1 实验从 **`0` 隐藏神经元、`0` 条突触、`0` 权重** 的空白胚芽起步，在**热力学熵增掉血（死亡驱力）+ 脑代谢税**的自然选择压力下按需生长出极简稀疏神经网络；最新的 **ARC-AGI-3 `ls20-9607627b`** 实战则在**零源码读取（100% 黑盒）、零 DeepSeek API 花费（`¥0.00`）**条件下，通过「通用黑盒认知框架 + 骨刻冗余本能记忆库 + 死亡驱力进化重训」达成 **`7 / 7 WIN`（`580` 步，`0` 重置，比人类基准 `776` 步快 `25.3%`）**。
+**中文全称**：**康威-沃尔夫勒姆元胞自动进化机**（`Wolfram-Conway Evolving Cellular Automaton`，不使用简写）  
+**中文简介**：本项目与 LeCun 的梯度训练预测编码架构（JEPA）无关，思想脉络源于**约翰·康威（生命游戏）× 斯蒂芬·沃尔夫勒姆（元胞自动机）× 死亡驱力自然选择**。不走反向传播/梯度下降，也不走“先建过饱和大模型再剪枝压缩”的老路。早期的桌面 4 积木整理与 ARC-AGI-1 实验从 **`0` 隐藏神经元、`0` 条突触、`0` 权重** 的空白胚芽起步，在**热力学熵增掉血（死亡驱力）+ 脑代谢税**的压力下按需生长出极简稀疏网络；最新的 **ARC-AGI-3 `ls20-9607627b`** 实战则在**零源码读取（100% 黑盒）、零 DeepSeek API 花费（`¥0.00`）**条件下，三种官方协议（纯 `0` 先验现场学 / 严格 `Train→Test` / 骨刻冗余本能重训）全部达成 **`7 / 7 WIN`** 并超越人类基准 **`776` 步**（最快 **`580` 步，`1.34×` 人类效率**）。
 
 ---
 
@@ -11,9 +12,9 @@
 
 | Experiment | Hardware & Scale | Evolved Brain / Memory Size | Verified Result |
 |-----------|------------------|-----------------------------|-----------------|
-| **JEPA v2.1** (focus-guided) | Colab Tesla T4 · `2048×260×3` (377s) | **`9H / 33C`** (`45` floats) | 100 eps: **`100.0%`** clean / **`100.0%`** kick-1 / **`100.0%`** kick-2 (`98.03%` order) |
+| **4-Block Sorting v2.1** (focus-guided, legacy `evolve_jepa_v2.py`) | Colab Tesla T4 · `2048×260×3` (377s) | **`9H / 33C`** (`45` floats) | 100 eps: **`100.0%`** clean / **`100.0%`** kick-1 / **`100.0%`** kick-2 (`98.03%` order) |
 | **3D 4-DOF Robotic Arm** (zero-shot) | Unmodified `45`-float v2.1 genome + IK/PD/gravity | **`9H / 33C`** (`45` floats) | 50 eps: **`100.0%`** clean / **`94.0%`** kick+noise / **`88.0%`** double-kick+slip+noise |
-| **JEPA v4.1** (no `argmax`, emergent attention) | Colab Tesla T4 · `2048×680` | `Attn 6H/22C + Motor 10H/37C` (`79` floats) | **`100.0%` grasp selectivity** / `66.0%` clean / **`82.0%`** kick-1 / **`84.0%`** kick-2 / **zero-shot `6L=46%`, `8L=41%`** |
+| **4-Block Sorting v4.1** (no `argmax`, emergent attention) | Colab Tesla T4 · `2048×680` | `Attn 6H/22C + Motor 10H/37C` (`79` floats) | **`100.0%` grasp selectivity** / `66.0%` clean / **`82.0%`** kick-1 / **`84.0%`** kick-2 / **zero-shot `6L=46%`, `8L=41%`** |
 | **ARC-AGI-1 Growing NCA** (official `fchollet/ARC-AGI`) | Colab Tesla T4 (`41s` batch) + local CPU | **`0H/1C ~ 2H/8C`** | **`11 / 13` TRUE PASS** (`pred == target` exact match; initial `7/8` + NCA v2 `+4`) |
 | **ARC-AGI-3 `ls20-9607627b`** (interactive, 7 levels) | Local CPU (`~12–15s`/run), **`¥0.00` API** | `InstinctMemoryBank` + `EpisodicDeathBuffer` | **ALL 3 protocols `7 / 7 WIN` & beat human `776`!** Pure `0`-prior: **`685` (`1.13×`)** · `0`-prior `Train(1-4)→Test(5-7)`: **`608` (`1.28×`)** · Bone-etched retrain: **`580` (`1.34×`, `0` resets)** |
 
@@ -150,6 +151,11 @@ Open [`index.html`](index.html) directly in any browser to drag `J`, `E`, `P`, `
 - The JEPA/arm/ARC-AGI-1 controllers are **minimalist sparse grown brains** (`4–79` floats), **not** large language models or general-purpose vision encoders.
 - On ARC-AGI-3, **all three `ls20-9607627b` protocols now clear `7/7 WIN` faster than human baseline (`776` steps): `685` pure `0`-prior / `608` strict `Train(1-4)→Test(5-7)` / `580` bone-etched retrain**; broader generalization across **other unseen ARC-AGI-3 games** remains the next milestone.
 - All game files (`environment_files/`) are strictly excluded via `.gitignore` and never read by the agent.
+
+## Naming & Lineage
+
+- **Official Full Name**: **Wolfram-Conway Evolving Cellular Automaton**（**康威-沃尔夫勒姆元胞自动进化机**，全称不使用简称）
+- **Why this name**: This project has **zero connection** to Yann LeCun's JEPA (Joint Embedding Predictive Architecture). Its lineage is **John Conway** (emergent local rules & life/death dynamics) + **Stephen Wolfram** (cellular automata & computational exploration) + **Thermodynamic Death-Drive Evolution**. Legacy filenames containing `jepa` come solely from the earliest toy task arranging four blocks labeled `J`, `E`, `P`, `A`.
 
 ## Citation & License
 
