@@ -1,0 +1,22 @@
+{
+  "零噪声 · 真实3D机械臂(IK+PD伺服+重力+碰撞)": {
+    "solved_rate": 1.0,
+    "avg_order": 0.9363,
+    "avg_seconds": 8.2
+  },
+  "摄像头轻度抖动 (σ=2.5cm) + 物理惯性": {
+    "solved_rate": 0.86,
+    "avg_order": 0.9098,
+    "avg_seconds": 9.76
+  },
+  "中途人为拨乱 1 次 + 碰撞 + 抖动(σ=2cm)": {
+    "solved_rate": 0.94,
+    "avg_order": 0.922,
+    "avg_seconds": 10.81
+  },
+  "地狱测试：双次拨乱 + 1%打滑 + 抖动(σ=2cm)": {
+    "solved_rate": 0.88,
+    "avg_order": 0.9221,
+    "avg_seconds": 12.85
+  }
+}
