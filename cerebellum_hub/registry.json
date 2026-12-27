@@ -1,0 +1,191 @@
+{
+  "version": "1.0",
+  "description": "死亡驱力自组织小脑技能仓库 (Cerebellum Zoo) — 每个小脑仅几十到几百字节，由 LLM 大脑按需调度",
+  "skills": [
+    {
+      "id": "arm_pick_place",
+      "name": "3D 机械臂抓取归位小脑",
+      "category": "robotics",
+      "model_file": "champion_t4.json",
+      "params_floats": 45,
+      "topology": "9H / 33C",
+      "verified_score": "3D 机械臂零重训: 洁净 100.0% / 抖动 86.0% / 单踢 94.0% / 双踢+打滑 88.0%",
+      "keywords": [
+        "机械臂",
+        "抓",
+        "夹",
+        "arm",
+        "pick",
+        "place",
+        "3d",
+        "摆正",
+        "jepa"
+      ]
+    },
+    {
+      "id": "rearrange_attn",
+      "name": "无脚手架自组织注意力整理小脑 (含巡逻雷达)",
+      "category": "robotics",
+      "model_file": "champion_attn_t4.json",
+      "params_floats": 79,
+      "topology": "Attn 6H/22C + Motor 10H/37C",
+      "verified_score": "100% 抓取选择性 / 4L 双踢 84.0% / 零重训 6L 46.0% & 8L 41.0%",
+      "keywords": [
+        "整理",
+        "排整齐",
+        "巡逻",
+        "雷达",
+        "多物体",
+        "6个",
+        "8个",
+        "泛化",
+        "收拾",
+        "归位"
+      ]
+    },
+    {
+      "id": "grid_flood_fill",
+      "name": "拓扑封闭洞洪泛填色小脑 (4突触 BFS)",
+      "category": "arc_nca",
+      "model_file": "arc_nca_t4.json#00d62c1b",
+      "params_floats": 8,
+      "topology": "0H / 4C",
+      "verified_score": "官方 ARC-AGI 00d62c1b 20×20 盲考 400/400 (100.0% Exact Match)",
+      "keywords": [
+        "封闭",
+        "填洞",
+        "洞",
+        "包围",
+        "内部",
+        "洪泛",
+        "bfs",
+        "拓扑",
+        "00d62c1b"
+      ]
+    },
+    {
+      "id": "grid_drop_gravity",
+      "name": "物理重力下移小脑",
+      "category": "arc_nca",
+      "model_file": "arc_nca_t4.json#25ff71a9",
+      "params_floats": 6,
+      "topology": "0H / 2C",
+      "verified_score": "官方 ARC-AGI 25ff71a9 盲考 18/18 (100.0% Exact Match)",
+      "keywords": [
+        "下移",
+        "重力",
+        "掉落",
+        "往下",
+        "25ff71a9"
+      ]
+    },
+    {
+      "id": "grid_shift_recolor",
+      "name": "平移并变色小脑",
+      "category": "arc_nca",
+      "model_file": "arc_nca_t4.json#a79310a0",
+      "params_floats": 4,
+      "topology": "0H / 1C",
+      "verified_score": "官方 ARC-AGI a79310a0 盲考 25/25 (100.0% Exact Match)",
+      "keywords": [
+        "平移",
+        "变色",
+        "a79310a0"
+      ]
+    },
+    {
+      "id": "grid_color_map",
+      "name": "多重颜色映射小脑",
+      "category": "arc_nca",
+      "model_file": "arc_nca_t4.json#0d3d703e",
+      "params_floats": 17,
+      "topology": "1H / 8C",
+      "verified_score": "官方 ARC-AGI 0d3d703e 盲考 9/9 (100.0% Exact Match)",
+      "keywords": [
+        "颜色映射",
+        "换色",
+        "染色",
+        "配色",
+        "0d3d703e"
+      ]
+    },
+    {
+      "id": "grid_pattern_bloom",
+      "name": "十字/斜角扩散生长小脑",
+      "category": "arc_nca",
+      "model_file": "arc_nca_fast.json#0ca9ddb6",
+      "params_floats": 15,
+      "topology": "2H / 8C",
+      "verified_score": "官方 ARC-AGI 0ca9ddb6 盲考 81/81 (100.0% Exact Match)",
+      "keywords": [
+        "开花",
+        "十字",
+        "斜角",
+        "扩散",
+        "生长",
+        "0ca9ddb6"
+      ]
+    },
+    {
+      "id": "grid_corners_1234",
+      "name": "方块四角精准标色小脑",
+      "category": "arc_nca",
+      "model_file": "arc_hard_t4.json#95990924",
+      "params_floats": 18,
+      "topology": "1H / 12C",
+      "verified_score": "官方 ARC-AGI 95990924 (15×15) 盲考 225/225 (100.0% Exact Match)",
+      "keywords": [
+        "四角",
+        "角落",
+        "标色",
+        "95990924"
+      ]
+    },
+    {
+      "id": "grid_bridge_connect",
+      "name": "同色端点架桥连接小脑",
+      "category": "arc_nca",
+      "model_file": "arc_hard_t4.json#a699fb00",
+      "params_floats": 9,
+      "topology": "1H / 5C",
+      "verified_score": "官方 ARC-AGI a699fb00 (10×10) 盲考 100/100 (100.0% Exact Match)",
+      "keywords": [
+        "架桥",
+        "连接",
+        "桥",
+        "连线",
+        "a699fb00"
+      ]
+    },
+    {
+      "id": "grid_box_halo",
+      "name": "灰点周围 3×3 蓝框小脑",
+      "category": "arc_nca",
+      "model_file": "arc_hard_t4.json#4258a5f9",
+      "params_floats": 13,
+      "topology": "0H / 10C",
+      "verified_score": "官方 ARC-AGI 4258a5f9 (9×9) 盲考 81/81 (100.0% Exact Match)",
+      "keywords": [
+        "画框",
+        "围框",
+        "蓝框",
+        "圈",
+        "4258a5f9"
+      ]
+    },
+    {
+      "id": "grid_drop_through",
+      "name": "蓝块穿墙落底小脑",
+      "category": "arc_nca",
+      "model_file": "arc_hard_t4.json#3618c87e",
+      "params_floats": 5,
+      "topology": "0H / 2C",
+      "verified_score": "官方 ARC-AGI 3618c87e (5×5) 盲考 25/25 (100.0% Exact Match)",
+      "keywords": [
+        "穿墙",
+        "落底",
+        "3618c87e"
+      ]
+    }
+  ]
+}
