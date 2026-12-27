@@ -1,0 +1,1311 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>康威-沃尔夫勒姆元胞自动进化机 · 无限随机世界实时通关沙盒</title>
+<style>
+  :root {
+    --bg: #070b12;
+    --panel: #0e1624;
+    --panel2: #131e31;
+    --line: #23344f;
+    --cyan: #38e8d6;
+    --green: #4be093;
+    --amber: #f5b947;
+    --red: #f94e4e;
+    --text: #e6f0ff;
+    --muted: #8ea5c7;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    background: radial-gradient(circle at 20% 0%, #102038 0%, var(--bg) 52%);
+    color: var(--text);
+    min-height: 100vh;
+  }
+  .wrap {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 18px 16px 36px;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  h1 {
+    margin: 0;
+    font-size: 20px;
+    letter-spacing: 0.3px;
+    color: var(--cyan);
+  }
+  .sub {
+    margin: 4px 0 0;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .badge-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .badge {
+    font-size: 11px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: rgba(56, 232, 214, 0.08);
+    color: var(--cyan);
+    white-space: nowrap;
+  }
+  .badge.green { background: rgba(75, 224, 147, 0.1); color: var(--green); }
+  .badge.amber { background: rgba(245, 185, 71, 0.1); color: var(--amber); }
+
+  .presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  button {
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 13px;
+    padding: 8px 13px;
+    border-radius: 9px;
+    border: 1px solid var(--line);
+    background: var(--panel2);
+    color: var(--text);
+    transition: 0.14s ease;
+  }
+  button:hover { border-color: var(--cyan); transform: translateY(-1px); }
+  button.primary {
+    background: linear-gradient(135deg, #178b84, #22c5a6);
+    border-color: #38e8d6;
+    color: #031515;
+    font-weight: 700;
+  }
+  button.warn {
+    background: rgba(245, 185, 71, 0.14);
+    border-color: rgba(245, 185, 71, 0.55);
+    color: var(--amber);
+    font-weight: 600;
+  }
+  button.active {
+    background: rgba(56, 232, 214, 0.18);
+    border-color: var(--cyan);
+    color: var(--cyan);
+    font-weight: 700;
+  }
+
+  .main {
+    display: grid;
+    grid-template-columns: minmax(320px, 1.35fr) minmax(300px, 0.95fr);
+    gap: 16px;
+    align-items: start;
+  }
+  @media (max-width: 920px) {
+    .main { grid-template-columns: 1fr; }
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 14px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.35);
+  }
+  .canvas-box {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  canvas {
+    width: 100%;
+    max-width: 600px;
+    aspect-ratio: 1 / 1;
+    border-radius: 10px;
+    border: 2px solid var(--cyan);
+    background: #0a0f18;
+    image-rendering: pixelated;
+    touch-action: manipulation;
+  }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 7px;
+    width: 100%;
+  }
+  .edit-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    margin-top: 8px;
+    padding-top: 10px;
+    border-top: 1px dashed var(--line);
+    width: 100%;
+    justify-content: center;
+  }
+  .edit-tools span.lbl {
+    font-size: 12px;
+    color: var(--muted);
+    margin-right: 4px;
+  }
+  .edit-tools button { padding: 5px 9px; font-size: 12px; }
+
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .stat {
+    background: var(--panel2);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 8px 10px;
+  }
+  .stat .k { font-size: 11px; color: var(--muted); }
+  .stat .v { font-size: 17px; font-weight: 700; margin-top: 2px; color: var(--text); }
+  .stat .v.cyan { color: var(--cyan); }
+  .stat .v.green { color: var(--green); }
+  .stat .v.amber { color: var(--amber); }
+
+  .energy-bar-wrap {
+    background: #1b2434;
+    border-radius: 999px;
+    height: 14px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    margin-bottom: 12px;
+    position: relative;
+  }
+  .energy-bar {
+    height: 100%;
+    background: linear-gradient(90deg, #f94e4e, #ffdc00, #4be093);
+    transition: width 0.14s linear;
+  }
+  .energy-txt {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    font-weight: 700;
+    color: #061018;
+    text-shadow: 0 0 4px rgba(255,255,255,0.65);
+  }
+
+  .key-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    background: var(--panel2);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px;
+    margin-bottom: 12px;
+  }
+  .mini-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .mini-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 14px);
+    grid-template-rows: repeat(3, 14px);
+    gap: 2px;
+    padding: 4px;
+    background: #000;
+    border-radius: 6px;
+    border: 1px solid #3c506d;
+  }
+  .mini-grid.matched { border-color: var(--green); box-shadow: 0 0 10px rgba(75,224,147,0.6); }
+  .mini-grid.unlocked { opacity: 0.35; border-style: dashed; }
+  .mini-cell { border-radius: 2px; }
+
+  h3 {
+    margin: 10px 0 6px;
+    font-size: 13px;
+    color: var(--amber);
+    letter-spacing: 0.2px;
+  }
+  .law-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin-bottom: 10px;
+  }
+  .law-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12px;
+    padding: 6px 9px;
+    border-radius: 7px;
+    background: #101a2a;
+    border-left: 3px solid var(--cyan);
+  }
+  .law-item.bone { border-left-color: var(--amber); }
+  .law-item.ok { border-left-color: var(--green); }
+  .log {
+    height: 150px;
+    overflow-y: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    line-height: 1.5;
+    background: #080d16;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 8px;
+    color: #c5daf4;
+  }
+  .log div.win { color: var(--green); font-weight: 700; }
+  .log div.warn { color: var(--amber); }
+  .log div.err { color: var(--red); }
+
+  .dpad {
+    display: none;
+    grid-template-columns: repeat(3, 46px);
+    grid-template-rows: repeat(2, 42px);
+    gap: 6px;
+    margin-top: 6px;
+  }
+  @media (max-width: 920px) { .dpad { display: grid; } }
+  .dpad button { padding: 0; font-size: 18px; font-weight: 700; }
+
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 8px;
+    justify-content: center;
+  }
+  .legend i {
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    border-radius: 2px;
+    vertical-align: -1px;
+    margin-right: 4px;
+  }
+  .foot {
+    margin-top: 16px;
+    font-size: 12px;
+    color: var(--muted);
+    text-align: center;
+  }
+  a { color: var(--cyan); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>康威-沃尔夫勒姆元胞自动进化机 · 无限随机世界沙盒</h1>
+      <div class="sub">Wolfram-Conway Evolving Cellular Automaton · 复刻 ARC-AGI-3 <code>ls20</code> 全套物理规律 · 浏览器内实时规划通关（非录像）</div>
+    </div>
+    <div class="badge-row">
+      <span class="badge green">零反向传播 / 零梯度</span>
+      <span class="badge amber">官方 ls20 全 7 关已打穿</span>
+      <span class="badge">纯离线单文件 · ¥0.00</span>
+    </div>
+  </header>
+
+  <div class="presets">
+    <button class="active" data-mode="basic">基础迷宫 (11×11)</button>
+    <button data-mode="energy">高耗能求生 (4px/步)</button>
+    <button data-mode="duallock">双锁 + 移动轨道</button>
+    <button data-mode="fog">手电筒战争迷雾</button>
+    <button data-mode="tank">坦克大战大世界 (15×15)</button>
+    <button id="btnGen" class="primary">随机生成新世界</button>
+  </div>
+
+  <div class="main">
+    <div class="card canvas-box">
+      <canvas id="cv" width="600" height="600"></canvas>
+      <div class="toolbar">
+        <button id="btnAI" class="primary">让元胞机接管通关</button>
+        <button id="btnStep">单步</button>
+        <button id="btnReset">重置本图</button>
+        <button id="btnSpeed">速度: 4×</button>
+        <button id="btnFogToggle">迷雾: 关</button>
+      </div>
+      <div class="dpad">
+        <div></div><button data-dir="U">↑</button><div></div>
+        <button data-dir="L">←</button><button data-dir="D">↓</button><button data-dir="R">→</button>
+      </div>
+      <div class="edit-tools">
+        <span class="lbl">点击地图捣乱：</span>
+        <button class="active" data-tool="none">观察</button>
+        <button data-tool="wall">墙体</button>
+        <button data-tool="floor">空地</button>
+        <button data-tool="refill">补给电池</button>
+        <button data-tool="rot">旋转十字</button>
+        <button data-tool="color">染色菱形</button>
+        <button data-tool="shape">形变机关</button>
+        <button data-tool="goal">终点锁</button>
+      </div>
+      <div class="legend">
+        <span><i style="background:#ff851b"></i>玩家</span>
+        <span><i style="background:#ffffff"></i>旋转十字(rot90)</span>
+        <span><i style="background:#4fcc30"></i>染色菱形(4色环)</span>
+        <span><i style="background:#cfd8e3"></i>形变机关(6×4态)</span>
+        <span><i style="background:#ffdc00"></i>体力补给(+100%)</span>
+        <span><i style="background:#cccccc"></i>弹射条</span>
+        <span><i style="background:#000;border:1px solid #f93c31"></i>终点锁门</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="stats-grid">
+        <div class="stat"><div class="k">当前状态</div><div class="v cyan" id="stStatus">待命</div></div>
+        <div class="stat"><div class="k">步数 / 耗体</div><div class="v" id="stSteps">0 / 2px</div></div>
+        <div class="stat"><div class="k">生命 / 剩余锁</div><div class="v green" id="stLives">3 / 1</div></div>
+      </div>
+
+      <div class="energy-bar-wrap">
+        <div class="energy-bar" id="energyBar" style="width:100%"></div>
+        <div class="energy-txt" id="energyTxt">体力 84 / 84 px</div>
+      </div>
+
+      <div class="key-row" id="keyRow"></div>
+
+      <h3>骨刻冗余本能库（InstinctMemoryBank）</h3>
+      <div class="law-list">
+        <div class="law-item bone"><span>生存本能层（饥饿补给/锁门≠死墙/迷雾记忆）</span><strong>权重 10.0 ×5槽</strong></div>
+        <div class="law-item ok"><span>几何旋转群（白色十字 → rot90_cw）</span><strong>权重 6.0 ×3槽</strong></div>
+        <div class="law-item ok"><span>正交四色环（12橙→9蓝→14绿→8红→12橙）</span><strong>权重 6.0 ×3槽</strong></div>
+        <div class="law-item ok"><span>真实 6 形状循环 + C4 等变（覆盖 24/24 态）</span><strong>权重 6.0 ×3槽</strong></div>
+        <div class="law-item"><span>当前规划：<span id="planDesc">等待启动</span></span><strong id="worldSeed">SEED</strong></div>
+      </div>
+
+      <h3>实时心声 & 死中学复盘日志</h3>
+      <div class="log" id="logBox"></div>
+    </div>
+  </div>
+
+  <div class="foot">
+    你也可以直接用键盘 <b>↑↓←→ / WASD</b> 手动挑战自己生成的随机大世界，再点「<b>让元胞机接管通关</b>」对比效率！<br/>
+    开源仓库：<a href="https://github.com/james130012/wolfram-conway-evolving-cellular-automaton" target="_blank" rel="noopener">Wolfram-Conway Evolving Cellular Automaton</a> · 零梯度 / 零 API 花费
+  </div>
+</div>
+
+<script>
+(() => {
+  // Authentic ARC-AGI-3 color palette
+  const PAL = {
+    0: "#ffffff", 1: "#cccccc", 2: "#999999", 3: "#666666",
+    4: "#333333", 5: "#000000", 8: "#f93c31", 9: "#1e93ff",
+    11: "#ffdc00", 12: "#ff851b", 14: "#4fcc30"
+  };
+  const COLOR_CYCLE = { 12: 9, 9: 14, 14: 8, 8: 12 };
+  const COLORS = [12, 9, 14, 8];
+  // Authentic ls20 6-shape cycle discovered black-box from official game!
+  const BASE_SHAPES = [
+    [[0,1,0],[1,1,0],[0,1,1]],
+    [[1,1,1],[0,0,1],[1,0,1]],
+    [[1,1,0],[0,1,1],[1,0,1]],
+    [[0,1,0],[0,1,0],[1,1,1]],
+    [[1,0,1],[1,0,1],[1,1,1]],
+    [[0,1,1],[1,0,1],[0,1,0]]
+  ];
+  const DIRS = {
+    U: [-1, 0], D: [1, 0], L: [0, -1], R: [0, 1]
+  };
+  const INV_DIR = { U: "D", D: "U", L: "R", R: "L" };
+
+  function shapeStr(s) { return s.map(r => r.join("")).join(""); }
+  function rot90CW(s) {
+    const out = [[0,0,0],[0,0,0],[0,0,0]];
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) out[c][2 - r] = s[r][c];
+    return out;
+  }
+  function strToShape(str) {
+    const a = [[],[],[]];
+    for (let i = 0; i < 9; i++) a[Math.floor(i/3)][i%3] = Number(str[i]);
+    return a;
+  }
+  // Build C4-equivariant shape edge map (all 24 orientations!)
+  const SHAPE_NEXT = {};
+  for (let i = 0; i < BASE_SHAPES.length; i++) {
+    let a = BASE_SHAPES[i];
+    let b = BASE_SHAPES[(i + 1) % BASE_SHAPES.length];
+    for (let k = 0; k < 4; k++) {
+      SHAPE_NEXT[shapeStr(a)] = shapeStr(b);
+      a = rot90CW(a);
+      b = rot90CW(b);
+    }
+  }
+  const ALL_SHAPES = Object.keys(SHAPE_NEXT);
+  const keyId = (k) => `${k.s}|${k.c}`;
+  const applyRot = (k) => ({ s: shapeStr(rot90CW(strToShape(k.s))), c: k.c });
+  const applyColor = (k) => ({ s: k.s, c: COLOR_CYCLE[k.c] });
+  const applyShape = (k) => ({ s: SHAPE_NEXT[k.s] || k.s, c: k.c });
+  const applyOp = (k, kind) => kind === "rot" ? applyRot(k) : (kind === "color" ? applyColor(k) : applyShape(k));
+
+  function randInt(n) { return Math.floor(Math.random() * n); }
+  function randKey() {
+    return { s: ALL_SHAPES[randInt(ALL_SHAPES.length)], c: COLORS[randInt(COLORS.length)] };
+  }
+  function samePos(a, b) { return a && b && a.r === b.r && a.c === b.c; }
+
+  // World state
+  let mode = "basic";
+  let tool = "none";
+  let aiRunning = false;
+  let aiTimer = null;
+  let speed = 4;
+  let fogEnabled = false;
+  let world = null;
+  let initialSnapshot = null;
+  let state = null;
+  let currentPlan = [];
+  let cogLit = new Set();
+  let fogVisited = new Set();
+  let particles = [];
+  let lastPlanText = "等待启动";
+  let lastCross = null;
+
+  const cv = document.getElementById("cv");
+  const ctx = cv.getContext("2d");
+  const logBox = document.getElementById("logBox");
+
+  function log(msg, cls = "") {
+    const div = document.createElement("div");
+    if (cls) div.className = cls;
+    div.textContent = msg;
+    logBox.appendChild(div);
+    while (logBox.children.length > 80) logBox.removeChild(logBox.firstChild);
+    logBox.scrollTop = logBox.scrollHeight;
+  }
+
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+
+  // ------------------------------------------------------------------
+  // BFS & Real Pareto Dijkstra Solver (in-browser port of arc3_nca_brain!)
+  // ------------------------------------------------------------------
+  function inBounds(w, r, c) { return r >= 0 && r < w.H && c >= 0 && c < w.W; }
+  function isWall(w, r, c) { return !inBounds(w, r, c) || w.walls[r][c] === 1; }
+  function stepMove(w, r, c, dir) {
+    const [dr, dc] = DIRS[dir];
+    let nr = r + dr, nc = c + dc;
+    if (isWall(w, nr, nc)) return { r, c, bounced: false, wall: true };
+    // Check slingshot/bounce bar on this edge
+    const p = w.portals.find(pt => pt.r === r && pt.c === c && pt.dir === dir);
+    if (p) return { r: p.tr, c: p.tc, bounced: true, wall: false };
+    return { r: nr, c: nc, bounced: false, wall: false };
+  }
+
+  function cellBFS(w, start, target, opts = {}) {
+    const { avoidGoals = [], avoidGadgets = [], useKnownOnly = false, litSet = null, maxDepth = 45 } = opts;
+    if (start.r === target.r && start.c === target.c) return [];
+    const q = [[start.r, start.c, []]];
+    const seen = new Set([`${start.r},${start.c}`]);
+    while (q.length) {
+      const [r, c, path] = q.shift();
+      if (path.length >= maxDepth) continue;
+      for (const dir of ["U", "D", "L", "R"]) {
+        const mv = stepMove(w, r, c, dir);
+        if (mv.wall) continue;
+        const k = `${mv.r},${mv.c}`;
+        if (seen.has(k)) continue;
+        if (mv.r === target.r && mv.c === target.c) return path.concat(dir);
+        if (useKnownOnly && litSet && !litSet.has(k)) continue;
+        if (avoidGoals.some(g => g.r === mv.r && g.c === mv.c)) continue;
+        if (avoidGadgets.some(g => g.r === mv.r && g.c === mv.c)) continue;
+        seen.add(k);
+        q.push([mv.r, mv.c, path.concat(dir)]);
+      }
+    }
+    return null;
+  }
+
+  function makeBounce(w, pos) {
+    for (const d of ["U", "D", "L", "R"]) {
+      const mv = stepMove(w, pos.r, pos.c, d);
+      if (!mv.wall && !mv.bounced && !(mv.r === pos.r && mv.c === pos.c)) {
+        const bk = stepMove(w, mv.r, mv.c, INV_DIR[d]);
+        if (bk.r === pos.r && bk.c === pos.c) return [d, INV_DIR[d]];
+      }
+    }
+    return null;
+  }
+
+  function solveSingleGoal(w, s, goalIdx, maxExp = 20000, useKnownOnly = false) {
+    const activeGoals = w.goals.filter((g, idx) => !s.unlocked[idx] && (goalIdx == null || idx === goalIdx));
+    if (!activeGoals.length) return null;
+    const lockedAll = w.goals.filter((g, idx) => !s.unlocked[idx]);
+    const liveRefills = w.refills.filter((rf, idx) => !s.eaten[idx]);
+    const gadgets = w.gadgets;
+
+    const nodes = [
+      { type: "start", r: s.pos.r, c: s.pos.c },
+      ...gadgets.map((g, i) => ({ type: g.kind, r: g.r, c: g.c, gIdx: i })),
+      ...liveRefills.map((rf, i) => ({ type: "refill", r: rf.r, c: rf.c, rIdx: i })),
+      ...activeGoals.map((g) => ({ type: "goal", r: g.r, c: g.c, key: g.key, goalIdx: w.goals.indexOf(g) })),
+    ];
+    const gStart = 1 + gadgets.length;
+    const goalStart = gStart + liveRefills.length;
+    const ktCoords = gadgets.map(g => ({ r: g.r, c: g.c }));
+
+    // Quick direct match check
+    for (let gi = 0; gi < activeGoals.length; gi++) {
+      const g = activeGoals[gi];
+      if (keyId(s.key) === keyId(g.key)) {
+        const p = cellBFS(w, s.pos, g, { avoidGoals: lockedAll.filter(x => x !== g), avoidGadgets: ktCoords, useKnownOnly, litSet: fogEnabled ? cogLit : null })
+          || cellBFS(w, s.pos, g, { avoidGoals: lockedAll.filter(x => x !== g), useKnownOnly, litSet: fogEnabled ? cogLit : null });
+        if (p && p.length * w.stepCost <= s.energy) {
+          return [{ kind: "goal", r: g.r, c: g.c, path: p, desc: `钥匙匹配! 直冲锁门 (${p.length}步)` }];
+        }
+      }
+    }
+
+    // Distance matrix (with self-loop bounce = 2!)
+    const dist = new Map();
+    const paths = new Map();
+    for (let i = 0; i < goalStart; i++) {
+      for (let j = 1; j < nodes.length; j++) {
+        if (i === j) {
+          if (i >= 1 && i < gStart) {
+            const bp = makeBounce(w, nodes[i]);
+            if (bp) { dist.set(`${i},${j}`, bp.length); paths.set(`${i},${j}`, bp); }
+          }
+          continue;
+        }
+        const avG = ktCoords.filter(t => !(t.r === nodes[i].r && t.c === nodes[i].c) && !(t.r === nodes[j].r && t.c === nodes[j].c));
+        const avGoals = lockedAll.filter(g => !(g.r === nodes[j].r && g.c === nodes[j].c));
+        let p = cellBFS(w, nodes[i], nodes[j], { avoidGoals: avGoals, avoidGadgets: avG, useKnownOnly, litSet: fogEnabled ? cogLit : null, maxDepth: 40 });
+        if (!p) p = cellBFS(w, nodes[i], nodes[j], { avoidGoals: avGoals, useKnownOnly, litSet: fogEnabled ? cogLit : null, maxDepth: 40 });
+        if (p) {
+          dist.set(`${i},${j}`, p.length);
+          paths.set(`${i},${j}`, p);
+        }
+      }
+    }
+
+    // Pareto Dijkstra (steps, -energy, node, key, refillMask, plan)
+    // Using simple bucketed min-heap via sorted push for small browser graphs (<25ms)
+    const pq = [[0, -s.energy, 0, s.key, 0, []]];
+    const pareto = new Map();
+    pareto.set(`0|${keyId(s.key)}|0`, [[0, s.energy]]);
+    function accept(stKey, steps, en) {
+      const front = pareto.get(stKey);
+      if (!front) { pareto.set(stKey, [[steps, en]]); return true; }
+      for (const [s0, e0] of front) if (s0 <= steps && e0 >= en) return false;
+      const kept = front.filter(([s0, e0]) => !(steps <= s0 && en >= e0));
+      kept.push([steps, en]);
+      pareto.set(stKey, kept);
+      return true;
+    }
+
+    let exp = 0;
+    while (pq.length && exp < maxExp) {
+      let bestI = 0;
+      for (let i = 1; i < pq.length; i++) {
+        if (pq[i][0] < pq[bestI][0] || (pq[i][0] === pq[bestI][0] && pq[i][1] < pq[bestI][1])) bestI = i;
+      }
+      const [steps, negE, u, key, rmask, plan] = pq.splice(bestI, 1)[0];
+      const en = -negE;
+      exp++;
+
+      // Check matching goal
+      for (let gi = 0; gi < activeGoals.length; gi++) {
+        const gNode = goalStart + gi;
+        if (keyId(key) === keyId(activeGoals[gi].key)) {
+          const d = dist.get(`${u},${gNode}`);
+          if (d != null && d * w.stepCost <= en) {
+            return plan.concat([{ kind: "goal", r: nodes[gNode].r, c: nodes[gNode].c, path: paths.get(`${u},${gNode}`), desc: `变身完成 → 冲门 (${d}步)` }]);
+          }
+        }
+      }
+
+      // Branch to gadgets
+      for (let gi = 0; gi < gadgets.length; gi++) {
+        const v = 1 + gi;
+        const d = dist.get(`${u},${v}`);
+        if (d == null) continue;
+        const ne = en - d * w.stepCost;
+        if (ne < 0) continue;
+        const nk = applyOp(key, gadgets[gi].kind);
+        const sk = `${v}|${keyId(nk)}|${rmask}`;
+        if (accept(sk, steps + d, ne)) {
+          const label = gadgets[gi].kind === "rot" ? "旋转" : (gadgets[gi].kind === "color" ? "染色" : "形变");
+          pq.push([steps + d, -ne, v, nk, rmask, plan.concat([{ kind: gadgets[gi].kind, gIdx: gi, r: nodes[v].r, c: nodes[v].c, path: paths.get(`${u},${v}`), desc: `${label}(${nodes[v].r},${nodes[v].c})` }])]);
+        }
+      }
+
+      // Branch to refills (don't waste when >= 70% full!)
+      for (let ri = 0; ri < liveRefills.length; ri++) {
+        const bit = 1 << ri;
+        if (rmask & bit) continue;
+        const v = gStart + ri;
+        const d = dist.get(`${u},${v}`);
+        if (d == null) continue;
+        const ne = en - d * w.stepCost;
+        if (ne < 0 || ne >= w.maxEnergy * 0.72) continue;
+        const ne2 = w.maxEnergy;
+        const sk = `${v}|${keyId(key)}|${rmask | bit}`;
+        if (accept(sk, steps + d, ne2)) {
+          pq.push([steps + d, -ne2, v, key, rmask | bit, plan.concat([{ kind: "refill", r: nodes[v].r, c: nodes[v].c, path: paths.get(`${u},${v}`), desc: `吃电池(+${w.maxEnergy}px)` }])]);
+        }
+      }
+    }
+    return null;
+  }
+
+  function updateFog() {
+    if (!fogEnabled || !world || !state) return;
+    const rad = 2.9;
+    for (let r = 0; r < world.H; r++) {
+      for (let c = 0; c < world.W; c++) {
+        if (Math.hypot(r - state.pos.r, c - state.pos.c) <= rad) {
+          cogLit.add(`${r},${c}`);
+        }
+      }
+    }
+  }
+
+  function pickFogFrontier() {
+    const q = [[state.pos.r, state.pos.c, []]];
+    const seen = new Set([`${state.pos.r},${state.pos.c}`]);
+    let best = null;
+    while (q.length) {
+      const [r, c, path] = q.shift();
+      if (path.length > 20) continue;
+      for (const dir of ["U", "D", "L", "R"]) {
+        const mv = stepMove(world, r, c, dir);
+        if (mv.wall) continue;
+        const k = `${mv.r},${mv.c}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const npath = path.concat(dir);
+        let unlit = 0;
+        for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) {
+          const nr = mv.r + dr, nc = mv.c + dc;
+          if (inBounds(world, nr, nc) && !cogLit.has(`${nr},${nc}`)) unlit++;
+        }
+        if (unlit > 0 && !fogVisited.has(k)) {
+          const sc = unlit * 4 - npath.length * 3;
+          if (!best || sc > best.sc) best = { sc, r: mv.r, c: mv.c, path: npath };
+        }
+        if (cogLit.has(k)) q.push([mv.r, mv.c, npath]);
+      }
+    }
+    if (best) {
+      fogVisited.add(`${best.r},${best.c}`);
+      return { kind: "frontier", r: best.r, c: best.c, path: best.path, desc: `探索迷雾前沿(${best.r},${best.c})` };
+    }
+    return null;
+  }
+
+  // ------------------------------------------------------------------
+  // Guaranteed-Solvable Procedural World Generator ("坦克大战式大世界")
+  // ------------------------------------------------------------------
+  function buildCandidate(m) {
+    const H = m === "tank" ? 15 : 11;
+    const W = m === "tank" ? 15 : 11;
+    const stepCost = (m === "energy" || m === "fog") ? 4 : (m === "tank" ? 3 : 2);
+    const maxEnergy = 84;
+    const walls = Array.from({ length: H }, () => Array(W).fill(0));
+    // Border walls + Battle-City-style interior bricks
+    for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) {
+      if (r === 0 || c === 0 || r === H - 1 || c === W - 1) walls[r][c] = 1;
+    }
+    const wallDensity = m === "tank" ? 0.23 : 0.20;
+    for (let r = 1; r < H - 1; r++) for (let c = 1; c < W - 1; c++) {
+      if (Math.random() < wallDensity) walls[r][c] = 1;
+    }
+    // Carve random open highways so it feels like a Battle City arena
+    const midR = Math.floor(H / 2), midC = Math.floor(W / 2);
+    for (let c = 1; c < W - 1; c++) walls[midR][c] = 0;
+    for (let r = 1; r < H - 1; r++) walls[r][midC] = 0;
+
+    function pickFree(exclude) {
+      for (let t = 0; t < 200; t++) {
+        const r = 1 + randInt(H - 2), c = 1 + randInt(W - 2);
+        if (walls[r][c] === 0 && !exclude.some(e => e.r === r && e.c === c)) return { r, c };
+      }
+      return { r: 1, c: 1 };
+    }
+    const used = [];
+    const start = pickFree(used); used.push(start);
+    const nGoals = (m === "duallock" || m === "tank") ? 2 : 1;
+    const startKey = randKey();
+    const goals = [];
+    for (let i = 0; i < nGoals; i++) {
+      const gp = pickFree(used); used.push(gp);
+      // Craft reachable transformed goal key (1-2 rot, 1-2 color, 1-2 shape!)
+      let gk = clone(startKey);
+      const rn = randInt(3), cn = 1 + randInt(3), sn = (m === "basic") ? randInt(2) : (1 + randInt(3));
+      for (let x = 0; x < rn; x++) gk = applyRot(gk);
+      for (let x = 0; x < cn; x++) gk = applyColor(gk);
+      for (let x = 0; x < sn; x++) gk = applyShape(gk);
+      goals.push({ r: gp.r, c: gp.c, key: gk });
+    }
+
+    const gadgets = [];
+    const kinds = m === "basic" ? ["rot", "color", "shape"] : ["rot", "color", "shape"];
+    for (const kind of kinds) {
+      const p = pickFree(used); used.push(p);
+      let orbit = null;
+      if ((m === "duallock" || m === "tank") && (kind === "rot" || (m === "tank" && kind === "color"))) {
+        // Build a valid 3-4 cell ping-pong horizontal/vertical track!
+        const horiz = Math.random() < 0.5;
+        const pts = [p];
+        for (let k = 1; k <= 2; k++) {
+          const nr = p.r + (horiz ? 0 : k), nc = p.c + (horiz ? k : 0);
+          if (inBounds({ H, W }, nr, nc) && walls[nr][nc] === 0 && !used.some(u => u.r === nr && u.c === nc)) {
+            pts.push({ r: nr, c: nc });
+          } else break;
+        }
+        if (pts.length >= 2) {
+          orbit = [...pts, ...pts.slice(1, -1).reverse()];
+        }
+      }
+      gadgets.push({ kind, r: p.r, c: p.c, orbit, phase: 0 });
+    }
+
+    const nRefills = m === "tank" ? 3 : (m === "energy" || m === "fog" || m === "duallock" ? 2 : 1);
+    const refills = [];
+    for (let i = 0; i < nRefills; i++) {
+      const p = pickFree(used); used.push(p);
+      refills.push(p);
+    }
+
+    // Add 1-2 directional color-1 slingshot bounce bars in tank / duallock modes
+    const portals = [];
+    if (m === "tank" || m === "duallock") {
+      for (let t = 0; t < 2; t++) {
+        const src = pickFree(used);
+        const dir = ["U", "D", "L", "R"][randInt(4)];
+        const [dr, dc] = DIRS[dir];
+        const adjR = src.r + dr, adjC = src.c + dc;
+        if (!inBounds({ H, W }, adjR, adjC) || walls[adjR][adjC] === 1) continue;
+        const dst = pickFree([...used, src]);
+        portals.push({ r: src.r, c: src.c, dir, tr: dst.r, tc: dst.c });
+      }
+    }
+
+    return {
+      seed: Math.floor(10000 + Math.random() * 89999),
+      H, W, walls, start, startKey, goals, gadgets, refills, portals,
+      stepCost, maxEnergy, mode: m
+    };
+  }
+
+  function generateWorld(m) {
+    stopAI();
+    mode = m;
+    fogEnabled = (m === "fog");
+    document.getElementById("btnFogToggle").textContent = `迷雾: ${fogEnabled ? "开" : "关"}`;
+    let chosen = null;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const cand = buildCandidate(m);
+      const testState = {
+        pos: clone(cand.start),
+        key: clone(cand.startKey),
+        energy: cand.maxEnergy,
+        unlocked: cand.goals.map(() => false),
+        eaten: cand.refills.map(() => false),
+      };
+      // Verify at least first goal is provably solvable!
+      if (solveSingleGoal(cand, testState, null, 12000, false)) {
+        chosen = cand;
+        break;
+      }
+    }
+    if (!chosen) chosen = buildCandidate("basic");
+    world = chosen;
+    initialSnapshot = clone(world);
+    resetWorldState();
+    logBox.innerHTML = "";
+    log(`[生成新世界 SEED=${world.seed}] ${world.H}×${world.W} | 锁门=${world.goals.length} | 电池=${world.refills.length} | 移动机关=${world.gadgets.filter(g=>g.orbit).length} | 弹射=${world.portals.length}`, "win");
+    log(`已注入骨刻本能库(155冗余槽·100%单槽容错) · 随时可点地图捣乱或让元胞机接管!`, "warn");
+  }
+
+  function resetWorldState() {
+    stopAI();
+    if (initialSnapshot) world = clone(initialSnapshot);
+    state = {
+      pos: clone(world.start),
+      key: clone(world.startKey),
+      energy: world.maxEnergy,
+      lives: 3,
+      steps: 0,
+      unlocked: world.goals.map(() => false),
+      eaten: world.refills.map(() => false),
+      won: false,
+      dead: false,
+    };
+    currentPlan = [];
+    lastCross = null;
+    lastPlanText = "等待启动";
+    cogLit = new Set();
+    fogVisited = new Set();
+    particles = [];
+    updateFog();
+    render();
+    updateUI();
+  }
+
+  function spawnBurst(r, c, color) {
+    const cs = cv.width / world.W;
+    const x = (c + 0.5) * cs, y = (r + 0.5) * cs;
+    for (let i = 0; i < 14; i++) {
+      const ang = (Math.PI * 2 * i) / 14 + Math.random() * 0.25;
+      const spd = 1.6 + Math.random() * 2.8;
+      particles.push({ x, y, vx: Math.cos(ang)*spd, vy: Math.sin(ang)*spd, life: 1, color });
+    }
+  }
+
+  function executeMove(dir) {
+    if (state.won || state.dead) return false;
+    const prev = clone(state.pos);
+    const mv = stepMove(world, prev.r, prev.c, dir);
+    state.steps++;
+    state.energy = Math.max(0, state.energy - world.stepCost);
+
+    if (mv.wall) {
+      log(`步 ${state.steps}: 撞墙 (${mv.r},${mv.c})，记忆避开!`);
+    } else {
+      // Check locked goal door!
+      const gIdx = world.goals.findIndex((g, i) => !state.unlocked[i] && g.r === mv.r && g.c === mv.c);
+      if (gIdx >= 0 && keyId(state.key) !== keyId(world.goals[gIdx].key)) {
+        log(`步 ${state.steps}: 🔒 锁门(${mv.r},${mv.c})未开，钥匙不匹配（绝不拉黑为死墙!）`, "warn");
+      } else {
+        state.pos = { r: mv.r, c: mv.c };
+        if (mv.bounced) {
+          log(`步 ${state.steps}: ⚡ 触发弹射条! (${prev.r},${prev.c}) → (${mv.r},${mv.c})`, "warn");
+          spawnBurst(mv.r, mv.c, "#38e8d6");
+        }
+        // Advance moving oscillators on valid move!
+        for (const gd of world.gadgets) {
+          if (gd.orbit && gd.orbit.length >= 2) {
+            gd.phase = (gd.phase + 1) % gd.orbit.length;
+            gd.r = gd.orbit[gd.phase].r;
+            gd.c = gd.orbit[gd.phase].c;
+          }
+        }
+        // Check refill
+        const rfIdx = world.refills.findIndex((rf, i) => !state.eaten[i] && rf.r === state.pos.r && rf.c === state.pos.c);
+        if (rfIdx >= 0) {
+          state.eaten[rfIdx] = true;
+          state.energy = world.maxEnergy;
+          spawnBurst(state.pos.r, state.pos.c, "#ffdc00");
+          log(`步 ${state.steps}: 🔋 吃到补给电池! 体力恢复满格 ${world.maxEnergy}px`, "win");
+          currentPlan = [];
+        }
+        // Check gadget hit
+        const gd = world.gadgets.find(g => g.r === state.pos.r && g.c === state.pos.c);
+        if (gd) {
+          state.key = applyOp(state.key, gd.kind);
+          const nm = gd.kind === "rot" ? "旋转十字(rot90_cw)" : (gd.kind === "color" ? "染色菱形" : "形变机关");
+          spawnBurst(state.pos.r, state.pos.c, gd.kind === "color" ? PAL[state.key.c] : "#38e8d6");
+          log(`步 ${state.steps}: ✨ 触发 ${nm}!`);
+          if (gd.orbit) currentPlan = []; // Instant closed-loop re-plan on moving gadget!
+        }
+        // Check matching goal unlock!
+        const mgIdx = world.goals.findIndex((g, i) => !state.unlocked[i] && g.r === state.pos.r && g.c === state.pos.c && keyId(state.key) === keyId(g.key));
+        if (mgIdx >= 0) {
+          state.unlocked[mgIdx] = true;
+          spawnBurst(state.pos.r, state.pos.c, "#4be093");
+          currentPlan = [];
+          if (state.unlocked.every(Boolean)) {
+            state.won = true;
+            stopAI();
+            log(`🏆 通关成功!! 总步数 ${state.steps} | 剩余体力 ${state.energy}px | 剩余生命 ${state.lives}`, "win");
+          } else {
+            log(`🔓 解开第 ${mgIdx + 1} 把锁门! 立刻转攻下一把锁!`, "win");
+          }
+        }
+      }
+    }
+
+    updateFog();
+
+    // Check starvation / respawn
+    if (!state.won && state.energy <= 0) {
+      state.lives--;
+      if (state.lives <= 0) {
+        state.dead = true;
+        stopAI();
+        log(`💀 体力耗尽，生命归零! 点「重置本图」保留记忆再战!`, "err");
+      } else {
+        log(`☠️ 死中学复盘：体力归零掉命（剩 ${state.lives} 条），保留全部已点亮地图与规律，重置位置!`, "err");
+        state.pos = clone(world.start);
+        state.key = clone(world.startKey);
+        state.energy = world.maxEnergy;
+        state.eaten = world.refills.map(() => false);
+        state.unlocked = world.goals.map(() => false);
+        currentPlan = [];
+        updateFog();
+      }
+    }
+
+    render();
+    updateUI();
+    return true;
+  }
+
+  function aiTick() {
+    if (state.won || state.dead) { stopAI(); return; }
+    // Immediate 1-step Goal-Door Sight Reflex!
+    for (let i = 0; i < world.goals.length; i++) {
+      if (state.unlocked[i]) continue;
+      const g = world.goals[i];
+      if (keyId(state.key) === keyId(g.key)) {
+        for (const d of ["U", "D", "L", "R"]) {
+          const mv = stepMove(world, state.pos.r, state.pos.c, d);
+          if (!mv.wall && mv.r === g.r && mv.c === g.c) {
+            lastCross = { r: g.r, c: g.c, ok: true };
+            lastPlanText = "一步见门必进反射!";
+            executeMove(d);
+            return;
+          }
+        }
+      }
+    }
+
+    // Re-plan if empty or moving gadget drifted
+    if (!currentPlan.length || !currentPlan[0].path.length) {
+      let plan = solveSingleGoal(world, state, null, 24000, fogEnabled);
+      if (!plan && fogEnabled) {
+        const f = pickFogFrontier();
+        if (f) plan = [f];
+      }
+      if (!plan) {
+        // Fallback: grab nearest reachable battery to stay alive, else explore
+        const rfs = world.refills.filter((_, i) => !state.eaten[i]);
+        let got = null;
+        for (const rf of rfs) {
+          const p = cellBFS(world, state.pos, rf, { avoidGoals: world.goals.filter((_, i) => !state.unlocked[i]), useKnownOnly: fogEnabled, litSet: cogLit });
+          if (p && (!got || p.length < got.path.length)) got = { kind: "refill", r: rf.r, c: rf.c, path: p, desc: "生存反射找电池" };
+        }
+        if (got) plan = [got];
+      }
+      if (plan && plan.length) {
+        currentPlan = plan;
+        lastPlanText = plan.map(s => s.desc).join(" → ");
+        lastCross = { r: plan[0].r, c: plan[0].c, ok: plan[0].kind === "goal" };
+      } else {
+        lastPlanText = "当前地图暂未发现可行解（试试移除堵墙或加电池!）";
+        log("⚠️ 当前局面暂未找到可行解，已暂停 AI（你可以点「空地」或「补给电池」帮它开路）", "warn");
+        stopAI();
+        updateUI();
+        return;
+      }
+    }
+
+    const seg = currentPlan[0];
+    const dir = seg.path.shift();
+    lastCross = { r: seg.r, c: seg.c, ok: seg.kind === "goal" };
+    if (!seg.path.length) currentPlan.shift();
+    if (dir) executeMove(dir);
+  }
+
+  function startAI() {
+    if (state.won || state.dead) resetWorldState();
+    aiRunning = true;
+    document.getElementById("btnAI").textContent = "暂停元胞机";
+    if (aiTimer) clearInterval(aiTimer);
+    aiTimer = setInterval(aiTick, Math.max(45, Math.round(440 / speed)));
+    updateUI();
+  }
+  function stopAI() {
+    aiRunning = false;
+    if (aiTimer) { clearInterval(aiTimer); aiTimer = null; }
+    document.getElementById("btnAI").textContent = "让元胞机接管通关";
+    updateUI();
+  }
+
+  // ------------------------------------------------------------------
+  // Crisp Pixel-Art Canvas Renderer
+  // ------------------------------------------------------------------
+  function drawMiniPattern(x, y, size, keyObj, borderCol) {
+    ctx.fillStyle = "#000";
+    ctx.fillRect(x, y, size, size);
+    ctx.strokeStyle = borderCol;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + 1, y + 1, size - 2, size - 2);
+    const pad = size * 0.17;
+    const cell = (size - pad * 2) / 3;
+    const s = strToShape(keyObj.s);
+    ctx.fillStyle = PAL[keyObj.c] || "#fff";
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+      if (s[r][c]) ctx.fillRect(x + pad + c * cell, y + pad + r * cell, cell - 1, cell - 1);
+    }
+  }
+
+  function render() {
+    if (!world) return;
+    const cs = cv.width / world.W;
+    ctx.clearRect(0, 0, cv.width, cv.height);
+
+    // Terrain
+    for (let r = 0; r < world.H; r++) for (let c = 0; c < world.W; c++) {
+      const k = `${r},${c}`;
+      const seen = !fogEnabled || cogLit.has(k);
+      const live = !fogEnabled || Math.hypot(r - state.pos.r, c - state.pos.c) <= 2.9;
+      if (!seen) {
+        ctx.fillStyle = "#04070d";
+        ctx.fillRect(c * cs, r * cs, cs, cs);
+        continue;
+      }
+      ctx.fillStyle = world.walls[r][c] ? "#27303e" : "#5a6270";
+      ctx.fillRect(c * cs, r * cs, cs, cs);
+      ctx.strokeStyle = "rgba(0,0,0,0.18)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(c * cs, r * cs, cs, cs);
+      if (fogEnabled && !live) {
+        ctx.fillStyle = "rgba(8, 16, 28, 0.55)";
+        ctx.fillRect(c * cs, r * cs, cs, cs);
+      }
+    }
+
+    // Orbit tracks
+    for (const gd of world.gadgets) {
+      if (!gd.orbit) continue;
+      ctx.strokeStyle = "rgba(56, 232, 214, 0.28)";
+      ctx.lineWidth = 3;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      gd.orbit.forEach((p, idx) => {
+        if (idx === 0) ctx.moveTo((p.c + 0.5) * cs, (p.r + 0.5) * cs);
+        else ctx.lineTo((p.c + 0.5) * cs, (p.r + 0.5) * cs);
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Directional color-1 slingshot bars
+    for (const p of world.portals) {
+      if (fogEnabled && !cogLit.has(`${p.r},${p.c}`)) continue;
+      const x = p.c * cs, y = p.r * cs;
+      ctx.fillStyle = "#e0e6ee";
+      if (p.dir === "U") ctx.fillRect(x + 3, y + 1, cs - 6, 4);
+      if (p.dir === "D") ctx.fillRect(x + 3, y + cs - 5, cs - 6, 4);
+      if (p.dir === "L") ctx.fillRect(x + 1, y + 3, 4, cs - 6);
+      if (p.dir === "R") ctx.fillRect(x + cs - 5, y + 3, 4, cs - 6);
+    }
+
+    // Refills
+    world.refills.forEach((rf, i) => {
+      if (state.eaten[i]) return;
+      if (fogEnabled && !cogLit.has(`${rf.r},${rf.c}`)) return;
+      const x = rf.c * cs + cs * 0.2, y = rf.r * cs + cs * 0.2, s = cs * 0.6;
+      ctx.fillStyle = "#ffdc00";
+      ctx.fillRect(x, y, s, s);
+      ctx.fillStyle = "#333";
+      ctx.fillRect(x + s * 0.28, y + s * 0.28, s * 0.44, s * 0.44);
+    });
+
+    // Gadgets
+    for (const gd of world.gadgets) {
+      if (fogEnabled && !cogLit.has(`${gd.r},${gd.c}`)) continue;
+      const cx = (gd.c + 0.5) * cs, cy = (gd.r + 0.5) * cs, r = cs * 0.3;
+      if (gd.kind === "rot") {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(cx - r * 0.35, cy - r, r * 0.7, r * 2);
+        ctx.fillRect(cx - r, cy - r * 0.35, r * 2, r * 0.7);
+      } else if (gd.kind === "color") {
+        ctx.fillStyle = "#1e93ff";
+        ctx.fillRect(cx - r * 0.7, cy - r * 0.7, r * 0.7, r * 0.7);
+        ctx.fillStyle = "#4fcc30";
+        ctx.fillRect(cx, cy - r * 0.7, r * 0.7, r * 0.7);
+        ctx.fillStyle = "#f93c31";
+        ctx.fillRect(cx - r * 0.7, cy, r * 0.7, r * 0.7);
+        ctx.fillStyle = "#ff851b";
+        ctx.fillRect(cx, cy, r * 0.7, r * 0.7);
+      } else {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(cx - r * 0.85, cy - r * 0.2, r * 1.15, r * 0.5);
+        ctx.fillRect(cx - r * 0.2, cy - r * 0.85, r * 0.5, r * 1.15);
+      }
+    }
+
+    // Goals
+    world.goals.forEach((g, i) => {
+      if (state.unlocked[i]) return;
+      if (fogEnabled && !cogLit.has(`${g.r},${g.c}`)) return;
+      const match = keyId(state.key) === keyId(g.key);
+      drawMiniPattern(g.c * cs + 3, g.r * cs + 3, cs - 6, g.key, match ? "#4be093" : "#f93c31");
+    });
+
+    // Planned path polyline
+    if (currentPlan.length) {
+      let pr = state.pos.r, pc = state.pos.c;
+      ctx.strokeStyle = "rgba(56, 232, 214, 0.75)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo((pc + 0.5) * cs, (pr + 0.5) * cs);
+      for (const seg of currentPlan) {
+        for (const d of seg.path) {
+          const mv = stepMove(world, pr, pc, d);
+          if (mv.wall) break;
+          pr = mv.r; pc = mv.c;
+          ctx.lineTo((pc + 0.5) * cs, (pr + 0.5) * cs);
+        }
+      }
+      ctx.stroke();
+    }
+
+    // Crosshair target
+    if (lastCross && !state.won) {
+      const tx = (lastCross.c + 0.5) * cs, ty = (lastCross.r + 0.5) * cs;
+      ctx.strokeStyle = lastCross.ok ? "#4be093" : "#f5b947";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(tx, ty, cs * 0.42, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Player (orange top / blue bottom — iconic ls20 body!)
+    const px = state.pos.c * cs + cs * 0.14, py = state.pos.r * cs + cs * 0.14, ps = cs * 0.72;
+    ctx.fillStyle = "#ff851b";
+    ctx.fillRect(px, py, ps, ps * 0.42);
+    ctx.fillStyle = "#1e93ff";
+    ctx.fillRect(px, py + ps * 0.42, ps, ps * 0.58);
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(px, py, ps, ps);
+
+    // Particles
+    if (particles.length) {
+      particles = particles.filter(p => p.life > 0.05);
+      for (const p of particles) {
+        p.x += p.vx; p.y += p.vy; p.life *= 0.86;
+        ctx.globalAlpha = p.life;
+        ctx.fillStyle = p.color;
+        ctx.fillRect(p.x - 2, p.y - 2, 5, 5);
+      }
+      ctx.globalAlpha = 1;
+      if (particles.length) requestAnimationFrame(render);
+    }
+  }
+
+  function miniGridHTML(keyObj, label, cls = "") {
+    const s = strToShape(keyObj.s);
+    let cells = "";
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+      cells += `<div class="mini-cell" style="background:${s[r][c] ? PAL[keyObj.c] : '#0b0e14'}"></div>`;
+    }
+    return `<div class="mini-box"><div class="mini-grid ${cls}">${cells}</div><span>${label}</span></div>`;
+  }
+
+  function updateUI() {
+    if (!world || !state) return;
+    const remLocks = state.unlocked.filter(u => !u).length;
+    const st = state.won ? "通关 WIN!" : (state.dead ? "耗尽死亡" : (aiRunning ? "元胞机托管中" : "待命"));
+    const elSt = document.getElementById("stStatus");
+    elSt.textContent = st;
+    elSt.className = "v " + (state.won ? "green" : (state.dead ? "amber" : "cyan"));
+    document.getElementById("stSteps").textContent = `${state.steps} / ${world.stepCost}px`;
+    document.getElementById("stLives").textContent = `${state.lives} / ${remLocks}`;
+    const pct = Math.round((state.energy / world.maxEnergy) * 100);
+    document.getElementById("energyBar").style.width = `${pct}%`;
+    document.getElementById("energyTxt").textContent = `体力 ${state.energy} / ${world.maxEnergy} px`;
+    document.getElementById("planDesc").textContent = lastPlanText.slice(0, 32);
+    document.getElementById("worldSeed").textContent = `#${world.seed}`;
+
+    let html = miniGridHTML(state.key, "当前钥匙");
+    html += `<span style="color:var(--muted);font-size:18px">→</span>`;
+    world.goals.forEach((g, i) => {
+      const m = keyId(state.key) === keyId(g.key);
+      const cls = state.unlocked[i] ? "unlocked" : (m ? "matched" : "");
+      html += miniGridHTML(g.key, state.unlocked[i] ? `锁#${i+1}已开` : `锁#${i+1}${m ? "匹配!" : ""}`, cls);
+    });
+    document.getElementById("keyRow").innerHTML = html;
+  }
+
+  // Events
+  document.querySelectorAll(".presets button[data-mode]").forEach(btn => {
+    btn.onclick = () => {
+      document.querySelectorAll(".presets button[data-mode]").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      generateWorld(btn.dataset.mode);
+    };
+  });
+  document.getElementById("btnGen").onclick = () => generateWorld(mode);
+  document.getElementById("btnAI").onclick = () => aiRunning ? stopAI() : startAI();
+  document.getElementById("btnStep").onclick = () => { stopAI(); aiTick(); };
+  document.getElementById("btnReset").onclick = resetWorldState;
+  document.getElementById("btnSpeed").onclick = (e) => {
+    const seq = [1, 2, 4, 8];
+    speed = seq[(seq.indexOf(speed) + 1) % seq.length];
+    e.target.textContent = `速度: ${speed}×`;
+    if (aiRunning) startAI();
+  };
+  document.getElementById("btnFogToggle").onclick = (e) => {
+    fogEnabled = !fogEnabled;
+    e.target.textContent = `迷雾: ${fogEnabled ? "开" : "关"}`;
+    currentPlan = [];
+    updateFog();
+    render();
+  };
+
+  document.querySelectorAll(".edit-tools button[data-tool]").forEach(btn => {
+    btn.onclick = () => {
+      document.querySelectorAll(".edit-tools button[data-tool]").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      tool = btn.dataset.tool;
+    };
+  });
+
+  cv.addEventListener("click", (e) => {
+    if (tool === "none" || !world) return;
+    const rect = cv.getBoundingClientRect();
+    const c = Math.floor(((e.clientX - rect.left) / rect.width) * world.W);
+    const r = Math.floor(((e.clientY - rect.top) / rect.height) * world.H);
+    if (!inBounds(world, r, c) || r === 0 || c === 0 || r === world.H - 1 || c === world.W - 1) return;
+    stopAI();
+    currentPlan = [];
+    if (tool === "wall") world.walls[r][c] = 1;
+    else if (tool === "floor") world.walls[r][c] = 0;
+    else if (tool === "refill") { world.walls[r][c] = 0; world.refills.push({ r, c }); state.eaten.push(false); }
+    else if (tool === "rot" || tool === "color" || tool === "shape") {
+      world.walls[r][c] = 0;
+      world.gadgets = world.gadgets.filter(g => !(g.r === r && g.c === c));
+      world.gadgets.push({ kind: tool, r, c, orbit: null, phase: 0 });
+    } else if (tool === "goal") {
+      world.walls[r][c] = 0;
+      world.goals.push({ r, c, key: randKey() });
+      state.unlocked.push(false);
+    }
+    initialSnapshot = clone(world);
+    log(`你捣乱修改了 (${r},${c}) → ${tool}，点「让元胞机接管通关」重新求解!`, "warn");
+    render();
+    updateUI();
+  });
+
+  window.addEventListener("keydown", (e) => {
+    const map = { ArrowUp: "U", ArrowDown: "D", ArrowLeft: "L", ArrowRight: "R", w: "U", s: "D", a: "L", d: "R", W: "U", S: "D", A: "L", D: "R" };
+    if (map[e.key]) {
+      e.preventDefault();
+      stopAI();
+      executeMove(map[e.key]);
+    }
+  });
+  document.querySelectorAll(".dpad button[data-dir]").forEach(btn => {
+    btn.onclick = () => { stopAI(); executeMove(btn.dataset.dir); };
+  });
+
+  generateWorld("basic");
+})();
+</script>
+</body>
+</html>

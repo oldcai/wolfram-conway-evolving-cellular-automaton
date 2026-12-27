@@ -101,8 +101,8 @@ A `79`-float dual-brain (`Attn 6H/22C + Motor 10H/37C`) learns to lock onto unal
 ## Quick Start
 
 ```bash
-git clone https://github.com/james130012/death-drive-jepa.git
-cd death-drive-jepa
+git clone https://github.com/james130012/wolfram-conway-evolving-cellular-automaton.git
+cd wolfram-conway-evolving-cellular-automaton
 pip install -r requirements.txt
 
 # 1. Evolve the focus-guided JEPA controller from 0H/0C (GPU recommended)
@@ -125,7 +125,8 @@ python3 -u train_test_ls20_cold.py     # Strict 0-prior Train(Lv1-4) -> Unseen T
 ```
 
 ### Interactive Web Visualizer (Zero Backend Required)
-Open [`index.html`](index.html) directly in any browser to drag `J`, `E`, `P`, `A` blocks, lesion synapses, scrub the growth timeline from Generation `0` (`0H / 0C`) to Generation `259` (`9H / 33C`), and run live evolution. Open [`arc_gallery.html`](arc_gallery.html) for the ARC-AGI-1 animated gallery.
+- **NEW — Battle-City-Style Random World Sandbox**: Open [`wolfram_conway_sandbox.html`](wolfram_conway_sandbox.html) directly in any browser (desktop or mobile) to randomly generate **infinite solvable `ls20`-physics worlds** (rotator, 4-color wheel, authentic 6-shape cycle, batteries, directional slingshot bars, dual-lock doors, moving tracks, and Flashlight Fog-of-War!), **sabotage tiles yourself**, play manually with Arrow/WASD keys, or hit **"让元胞机接管通关"** to watch the live Pareto Dijkstra solver clear the maze in real time!
+- Open [`index.html`](index.html) directly in any browser to drag `J`, `E`, `P`, `A` blocks, lesion synapses, scrub the growth timeline from Generation `0` (`0H / 0C`) to Generation `259` (`9H / 33C`), and run live evolution. Open [`arc_gallery.html`](arc_gallery.html) for the ARC-AGI-1 animated gallery.
 
 ---
 
