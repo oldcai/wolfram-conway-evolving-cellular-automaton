@@ -44,6 +44,7 @@
 | `CASE-08` | 可视化 | 高清内部解剖图与 20 秒注意力聚光灯双动画（含中文字体坑） | `SimHei` / `DejaVuSansMono` 豆腐块 | 已完成 |
 | `CASE-09` | 部署 | 接入系统监控手机端 `/monitor/jepa/`（严格合规 CSP） | 大磁贴入口 / 触控拖拽 / `308` 跳转 | 已上线 |
 | `CASE-10` | 里程碑 | **官方 ARC-AGI 盲考 `7 / 8` 逐像素 `100% EXACT MATCH`**（含 `20×20` 拓扑封闭洞仅用 **`4` 条突触**；另抓出并修正 `42a50994` 未见新色判分 BUG） | 生长 NCA / 化学波 BFS / 严苛审计 | 已验证 |
+| `CASE-11` | 进阶突破 | **双通道化学波 NCA v2 + 防作弊均衡公式：再破 4 道高难 ARC-AGI-1（累计 `11/13` PASS）** + `cerebellum_hub` 双脑调度原型 | `chg×unchg` / `b2862040` `99.8%` / 11颗小脑 | 已验证 |
 
 ---
 
@@ -174,6 +175,21 @@
   - `sig → c:0 (+3.033)`（被波淹到的外部空间保持黑 `0`，波进不去的封闭洞靠偏置 `b_o(4)=+0.3977` 自动变黄 `4`！）
 - **关键经验**：提高脑代谢税（`c_conn: 0.008 → 0.025`）直接治好了 `0d3d703e` 的邻域过拟合（`66.7% → 100.0%`）。
 - **关联产物**：[evolve_arc_nca.py](./evolve_arc_nca.py)、[arc_nca_t4.json](./arc_nca_t4.json)、[arc_nca_fast.json](./arc_nca_fast.json)、[arc_agi_showcase.png](./arc_agi_showcase.png)。
+
+---
+
+### `CASE-11`｜进阶突破：双通道化学波 NCA v2 再破 4 道 ARC-AGI-1（累计 `11/13`）+ LLM 大脑调度原型
+- **日期**：2026-12-27
+- **目标**：升级双通道化学信使（`sig0` 外边界=`1`，`sig1` 外边界=`0`）+ 独立 8 邻域方向感知，攻克更难的 ARC-AGI-1 题目并搭起 `cerebellum_hub`（LLM 大脑 + 死亡驱力小脑群）原型。
+- **关键踩坑与数学修复**：初版适应度 `chg_acc` 权重过高，导致 `b2862040` 与 `4258a5f9` 发现“仅 1 条突触把所有像素无差别涂成目标色”骗取 `chg_acc=100%` 的捷径。改为 **`chg_acc * unchg_acc` + `min(chg_acc, unchg_acc)`** 均衡防作弊公式后，前 4 道题全部 **`s=42` 首轮秒杀 `100.0% TRUE PASS`！**
+- **严苛原生 `pred == target` 战绩**（Colab Tesla T4，`pop=2048`，总耗时 `523.4s`）：
+  - **`95990924`**（`15×15` 方块四角精准标色 1/2/3/4）：`solved@Gen 78`（`4.6s`），**`1H / 12C`** → **`225/225 = 100.0% PASS`**
+  - **`a699fb00`**（`10×10` 同色端点架桥）：`solved@Gen 9`（`1.6s`），**`1H / 5C`** → **`100/100 = 100.0% PASS`**
+  - **`4258a5f9`**（`9×9` 灰点画 `3×3` 蓝框）：`solved@Gen 24`（`1.5s`），**`0H / 10C`** → **`81/81 = 100.0% PASS`**
+  - **`3618c87e`**（`5×5` 蓝块穿墙落底）：`solved@Gen 3`（`1.3s`），**`0H / 2C`** → **`25/25 = 100.0% PASS`**
+  - **`b2862040`**（二级拓扑 BOSS：封闭蓝框 vs 开口蓝线，`T=28` 步）：`s=42` 在 **`0H / 9C`** 下自发演化出 `border→ds0 (+2.71)`、`s0_d→ds1 (-1.06)`、`s1_o→ds1 (+6.24)`、`s1_d→c:8 (+3.10)` 双波协同雏形，打到训练 **`px=99.8%`（仅差 1 像素）/ 盲考 `208/240 (86.7%) FAIL`**。
+- **同期建成**：[`cerebellum_hub/`](./cerebellum_hub/) — LLM 大脑 + `11` 颗已进化真小脑技能仓库与离线调度原型（支持本地零费用模式与真 `LLM_API_KEY` 模式，遇到缺位技能自动发工单去 Colab T4 进化农场生长）。
+- **关联产物**：[`evolve_arc_nca_v2.py`](./evolve_arc_nca_v2.py)、[`arc_hard_t4.json`](./arc_hard_t4.json)、[`cerebellum_hub/hub.py`](./cerebellum_hub/hub.py)、[`cerebellum_hub/registry.json`](./cerebellum_hub/registry.json)。
 
 ---
 
