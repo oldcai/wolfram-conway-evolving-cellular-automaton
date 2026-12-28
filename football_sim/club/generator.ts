@@ -109,12 +109,14 @@ export interface SoloPlayerFocus {
 export interface DailyTrainingPlan {
   /** Maps every roster PlayerId to exactly one zone ('rest' | 'solo' | 'pair' | 'team') */
   assignments: Record<PlayerId, TrainingZoneId>;
+  /** Ordered player list per zone (determines priority for first-N active slots) */
+  zoneOrder?: Record<TrainingZoneId, PlayerId[]>;
   soloFocus: Record<PlayerId, SoloPlayerFocus>;
   pairNudgeTeamwork: boolean;
   teamFormation: FormationId;
   /** Track whether assignments were inherited untouched from previous week (for UI indicator) */
   inheritedFromWeek: number | null;
-  /** Players automatically moved to 'rest' due to low fitness floor (<60% when stamina ON) */
+  /** Informational notes for players kept in zone while resting due to low fitness */
   autoRestedNotes: string[];
 }
 
@@ -1086,8 +1088,19 @@ export function createDefaultTrainingPlan(
     }
   }
 
+  const zoneOrder: Record<TrainingZoneId, PlayerId[]> = {
+    rest: [],
+    solo: [],
+    pair: [],
+    team: [],
+  };
+  for (const p of roster) {
+    zoneOrder[assignments[p.id]].push(p.id);
+  }
+
   return {
     assignments,
+    zoneOrder,
     soloFocus,
     pairNudgeTeamwork: false,
     teamFormation,

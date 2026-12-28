@@ -911,6 +911,53 @@ body {
   cursor: grabbing;
 }
 
+/* Zero-micromanagement In-Place Inactive / Auto-Rested / Queued Training Card */
+.drag-player-card.is-slot-inactive {
+  opacity: 0.58;
+  filter: saturate(0.24);
+  border-style: dashed;
+  border-color: var(--border);
+  background: rgba(16, 22, 19, 0.74);
+}
+
+.drag-player-card.is-slot-inactive:hover {
+  opacity: 0.78;
+}
+
+.drag-player-card.is-slot-inactive.is-inspected {
+  opacity: 0.88;
+  border-style: solid;
+  border-color: var(--gold);
+}
+
+.slot-status-pill {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 4px;
+  background: rgba(130, 146, 138, 0.16);
+  border: 1px solid rgba(154, 170, 162, 0.34);
+  color: #C7D4CD;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.slot-status-pill.is-low-fitness {
+  background: rgba(234, 179, 72, 0.14);
+  border-color: rgba(234, 179, 72, 0.42);
+  color: #E8CA82;
+}
+
+.drag-player-card--team .slot-status-pill {
+  height: 16px;
+  padding: 0 5px;
+  font-size: 9.5px;
+}
+
 .drag-player-card--compact {
   padding: 6px 8px;
   gap: 4px;
@@ -1150,12 +1197,19 @@ body {
   flex-shrink: 0;
 }
 
-.station-head-left,
+.station-head-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+}
+
 .station-head-right {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
+  gap: 7px;
+  flex-shrink: 0;
 }
 
 .station-title {
@@ -1164,12 +1218,15 @@ body {
   font-weight: 700;
   color: var(--ink);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .station-tag {
   font-size: 11.5px;
   color: var(--ink-muted);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .chem-pill {
@@ -1286,6 +1343,14 @@ body {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+}
+
+.pair-assigned-slots.is-queued-multi {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  max-height: 118px;
+  overflow-y: auto;
+  padding-right: 2px;
 }
 
 .empty-drop-slot {
@@ -3186,6 +3251,124 @@ body {
 .data-table tr.is-user-club td {
   background: var(--row-sel);
   font-weight: 700;
+}
+
+/* Celebratory Season-End Offseason Banner & Direct Settlement CTA */
+.offseason-banner {
+  margin: 0 18px 14px;
+  padding: 14px 18px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(40, 184, 107, 0.24) 0%, rgba(234, 179, 72, 0.18) 58%, rgba(16, 26, 20, 0.96) 100%);
+  border: 1px solid rgba(234, 179, 72, 0.62);
+  border-top: 3px solid var(--gold);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34), 0 0 24px rgba(234, 179, 72, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-shrink: 0;
+}
+
+.offseason-banner[hidden] {
+  display: none !important;
+}
+
+.offseason-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.offseason-banner-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  background: rgba(234, 179, 72, 0.18);
+  border: 1px solid rgba(234, 179, 72, 0.62);
+  color: #F7DD8B;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.offseason-banner-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.offseason-banner-title {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 800;
+  color: #FFF7DF;
+  line-height: 1.2;
+}
+
+.offseason-rank-badge {
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 10px;
+  background: rgba(52, 211, 126, 0.2);
+  border: 1px solid rgba(52, 211, 126, 0.6);
+  color: var(--accent-bright);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.offseason-rank-badge.is-gold {
+  background: rgba(234, 179, 72, 0.22);
+  border-color: rgba(234, 179, 72, 0.68);
+  color: #F7DD8B;
+}
+
+.offseason-rank-badge.is-danger {
+  background: rgba(230, 93, 80, 0.2);
+  border-color: rgba(230, 93, 80, 0.58);
+  color: #F6948A;
+}
+
+.offseason-banner-sub {
+  margin-top: 3px;
+  font-size: 12px;
+  color: #D7E5DC;
+}
+
+.btn-offseason-settle {
+  width: auto;
+  height: 44px;
+  padding: 0 20px;
+  flex-shrink: 0;
+  font-size: 14px;
+  background: linear-gradient(135deg, #34D37E 0%, #EAB348 100%);
+  color: #08130D;
+  box-shadow: 0 0 20px rgba(234, 179, 72, 0.32);
+}
+
+.btn-offseason-settle:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.btn-primary-cta.is-offseason-cta {
+  background: linear-gradient(135deg, #34D37E 0%, #EAB348 100%);
+  color: #08130D;
+  box-shadow: 0 0 18px rgba(234, 179, 72, 0.28);
+}
+
+.btn-primary-cta.is-disabled-offseason,
+.btn-primary-cta:disabled {
+  background: var(--surface-hi);
+  color: var(--ink-muted);
+  border: 1px solid var(--border);
+  box-shadow: none;
+  cursor: not-allowed;
+  opacity: 0.72;
 }
 
 .toast-root {

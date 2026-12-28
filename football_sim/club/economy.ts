@@ -105,6 +105,14 @@ function cloneFullState(state: ClubSeasonState): ClubSeasonState {
     trainingPlan: state.trainingPlan
       ? {
           assignments: { ...state.trainingPlan.assignments },
+          zoneOrder: state.trainingPlan.zoneOrder
+            ? {
+                rest: [...(state.trainingPlan.zoneOrder.rest ?? [])],
+                solo: [...(state.trainingPlan.zoneOrder.solo ?? [])],
+                pair: [...(state.trainingPlan.zoneOrder.pair ?? [])],
+                team: [...(state.trainingPlan.zoneOrder.team ?? [])],
+              }
+            : undefined,
           soloFocus: clonedFocus,
           pairNudgeTeamwork: state.trainingPlan.pairNudgeTeamwork,
           teamFormation: state.trainingPlan.teamFormation,
@@ -1047,6 +1055,14 @@ export function deserializeSeasonState(json: string): ClubSeasonState {
   const trainingPlan = hasValidPlan
     ? {
         assignments: { ...parsed.trainingPlan!.assignments },
+        zoneOrder: parsed.trainingPlan!.zoneOrder
+          ? {
+              rest: Array.isArray(parsed.trainingPlan!.zoneOrder.rest) ? [...parsed.trainingPlan!.zoneOrder.rest] : [],
+              solo: Array.isArray(parsed.trainingPlan!.zoneOrder.solo) ? [...parsed.trainingPlan!.zoneOrder.solo] : [],
+              pair: Array.isArray(parsed.trainingPlan!.zoneOrder.pair) ? [...parsed.trainingPlan!.zoneOrder.pair] : [],
+              team: Array.isArray(parsed.trainingPlan!.zoneOrder.team) ? [...parsed.trainingPlan!.zoneOrder.team] : [],
+            }
+          : undefined,
         soloFocus: parsed.trainingPlan!.soloFocus ? { ...parsed.trainingPlan!.soloFocus } : {},
         pairNudgeTeamwork: Boolean(parsed.trainingPlan!.pairNudgeTeamwork),
         teamFormation: parsed.trainingPlan!.teamFormation ?? parsed.activeTactics.formation,

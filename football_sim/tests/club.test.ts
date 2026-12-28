@@ -50,6 +50,8 @@ import {
   applyTacticsRecommendedTraining,
   assignStartersToTeamZone,
   countAssistedGoalsBetween,
+  ensureZoneOrder,
+  evaluateDailyTrainingPlan,
   getPairChemistryLevel,
   getPlayersInTrainingZone,
   getTacticsTrainingRecommendation,
@@ -672,7 +674,7 @@ describe('M3+ — Persistent Spatial Drag-and-Drop DailyTrainingPlan', () => {
     expect(Object.keys(state.trainingPlan.assignments).length).toBe(state.roster.length);
   });
 
-  test('movePlayerToTrainingZone enforces GK-in-pair ban, cap eviction, GK swap & fitness guard', () => {
+  test('movePlayerToTrainingZone keeps zone order without eviction, allows low-fitness & evaluates queue status', () => {
     let state = createStarterClub(2026);
     const cfg: TrainingConfig = { weeklySlots: 2, fitnessCostEnabled: true };
 
@@ -681,36 +683,39 @@ describe('M3+ — Persistent Spatial Drag-and-Drop DailyTrainingPlan', () => {
     expect(gkPair.ok).toBe(false);
     expect(gkPair.reason).toBe('双人配合场仅限外场球员');
 
-    // Moving a 3rd outfielder into full 'pair' (cap 2) gracefully evicts oldest occupant to 'rest'
+    // Moving a 3rd outfielder into 'pair' (cap 2) KEEPS all 3 in 'pair' (NO eviction!)
     expect(ZONE_CAPS.pair).toBe(2);
-    const evictPair = movePlayerToTrainingZone(state, 'ms_mf_10', 'pair', cfg);
-    expect(evictPair.ok).toBe(true);
-    expect(typeof evictPair.evictedPlayerId).toBe('string');
-    expect(getPlayersInTrainingZone(evictPair.state, 'pair').length).toBe(2);
-    expect(evictPair.state.trainingPlan.assignments[evictPair.evictedPlayerId!]).toBe('rest');
-    state = evictPair.state;
+    const queuePair = movePlayerToTrainingZone(state, 'ms_mf_10', 'pair', cfg);
+    expect(queuePair.ok).toBe(true);
+    expect(getPlayersInTrainingZone(queuePair.state, 'pair').length).toBe(3);
+    const pairEval = evaluateDailyTrainingPlan(queuePair.state, cfg);
+    expect(pairEval.playerStatus['ms_lw_07']).toBe('ACTIVE');
+    expect(pairEval.playerStatus['ms_st_09']).toBe('ACTIVE');
+    expect(pairEval.playerStatus['ms_mf_10']).toBe('OVER_CAP');
+    state = queuePair.state;
 
-    // Moving a second GK into 'team' swaps the first GK back to 'rest'
+    // Putting 2 GKs in 'team' keeps BOTH without eviction; 2nd GK is OVER_CAP
     const teamGk1 = movePlayerToTrainingZone(state, 'ms_gk_01', 'team', cfg);
     expect(teamGk1.ok).toBe(true);
     const teamGk2 = movePlayerToTrainingZone(teamGk1.state, 'ms_gk_12', 'team', cfg);
     expect(teamGk2.ok).toBe(true);
-    expect(teamGk2.evictedPlayerId).toBe('ms_gk_01');
-    expect(teamGk2.state.trainingPlan.assignments['ms_gk_01']).toBe('rest');
-    expect(teamGk2.state.trainingPlan.assignments['ms_gk_12']).toBe('team');
+    expect(getPlayersInTrainingZone(teamGk2.state, 'team').length).toBe(2);
+    const teamEval = evaluateDailyTrainingPlan(teamGk2.state, cfg);
+    expect(teamEval.playerStatus['ms_gk_01']).toBe('WAITING_PARTNER');
+    expect(teamEval.playerStatus['ms_gk_12']).toBe('OVER_CAP');
     state = teamGk2.state;
 
-    // Tired player blocked when fitnessCostEnabled = true, allowed when false
+    // Low-fitness player CAN be dragged into 'solo' (never rejected!), marked LOW_FITNESS
     const tired = {
       ...state,
       roster: state.roster.map((p) => (p.id === 'ms_cb_04' ? { ...p, preMatchFitness: 0.65 } : p)),
     };
-    expect(movePlayerToTrainingZone(tired, 'ms_cb_04', 'solo', cfg).ok).toBe(false);
-    expect(
-      movePlayerToTrainingZone(tired, 'ms_cb_04', 'solo', { weeklySlots: 2, fitnessCostEnabled: false }).ok
-    ).toBe(true);
+    const movedTired = movePlayerToTrainingZone(tired, 'ms_cb_04', 'solo', cfg);
+    expect(movedTired.ok).toBe(true);
+    expect(movedTired.state.trainingPlan.assignments['ms_cb_04']).toBe('solo');
+    expect(evaluateDailyTrainingPlan(movedTired.state, cfg).playerStatus['ms_cb_04']).toBe('LOW_FITNESS');
 
-    // assignStartersToTeamZone puts starting 5 into team and skips low-fitness starters
+    // assignStartersToTeamZone puts starting 5 into team (including low-fitness starters!)
     const starters = assignStartersToTeamZone(state, cfg);
     expect(starters.ok).toBe(true);
     expect(getPlayersInTrainingZone(starters.state, 'team').length).toBe(5);
@@ -734,6 +739,57 @@ describe('M3+ — Persistent Spatial Drag-and-Drop DailyTrainingPlan', () => {
     expect(
       setSoloPlayerFocus(inherited, 'ms_gk_01', { mode: 'style', styleAxis: 'teamwork', styleDirection: 1 }).ok
     ).toBe(false);
+  });
+
+  test('3-player solo queue, LOW_FITNESS auto-rest-in-place, WAITING_PARTNER pair, and auto-resume next round', () => {
+    const cfg: TrainingConfig = { weeklySlots: 2, fitnessCostEnabled: true };
+    let state = createStarterClub(2026);
+
+    // Put 3 fit players in 'solo' (cap 2): #1=ms_cm_08, #2=ms_mf_10, #3=ms_fw_11
+    state = movePlayerToTrainingZone(state, 'ms_mf_10', 'solo', cfg).state;
+    state = movePlayerToTrainingZone(state, 'ms_fw_11', 'solo', cfg).state;
+    expect(ensureZoneOrder(state).solo).toEqual(['ms_cm_08', 'ms_mf_10', 'ms_fw_11']);
+
+    const evalAllFit = evaluateDailyTrainingPlan(state, cfg);
+    expect(evalAllFit.playerStatus['ms_cm_08']).toBe('ACTIVE');
+    expect(evalAllFit.playerStatus['ms_mf_10']).toBe('ACTIVE');
+    expect(evalAllFit.playerStatus['ms_fw_11']).toBe('OVER_CAP');
+
+    // Make #1 (ms_cm_08) low-fitness -> #2 and #3 AUTOMATICALLY become the 2 ACTIVE trainees!
+    // Also make ms_lw_07 low-fitness in 'pair' -> ms_st_09 becomes WAITING_PARTNER!
+    state = {
+      ...state,
+      roster: state.roster.map((p) => {
+        if (p.id === 'ms_cm_08') return { ...p, preMatchFitness: 0.62 };
+        if (p.id === 'ms_lw_07') return { ...p, preMatchFitness: 0.62 };
+        return p;
+      }),
+    };
+    const evalSub = evaluateDailyTrainingPlan(state, cfg);
+    expect(evalSub.playerStatus['ms_cm_08']).toBe('LOW_FITNESS');
+    expect(evalSub.playerStatus['ms_mf_10']).toBe('ACTIVE');
+    expect(evalSub.playerStatus['ms_fw_11']).toBe('ACTIVE');
+    expect(evalSub.playerStatus['ms_lw_07']).toBe('LOW_FITNESS');
+    expect(evalSub.playerStatus['ms_st_09']).toBe('WAITING_PARTNER');
+
+    // Run daily plan: #1 (cm_08), lw_07, st_09 stay IN THEIR ZONES and recover +12% (0.62 -> 0.74)!
+    const exec = runDailyTrainingPlan(state, cfg);
+    expect(exec.ok).toBe(true);
+    expect(exec.state.trainingPlan.assignments['ms_cm_08']).toBe('solo');
+    expect(exec.state.trainingPlan.assignments['ms_lw_07']).toBe('pair');
+    expect(exec.state.trainingPlan.assignments['ms_st_09']).toBe('pair');
+    const cmAfter = exec.state.roster.find((p) => p.id === 'ms_cm_08')!;
+    const lwAfter = exec.state.roster.find((p) => p.id === 'ms_lw_07')!;
+    expect(Math.abs(cmAfter.preMatchFitness - 0.74)).toBeLessThan(1e-4);
+    expect(Math.abs(lwAfter.preMatchFitness - 0.74)).toBeLessThan(1e-4);
+
+    // Next round: BOTH automatically resume ACTIVE in their exact zones with ZERO user interaction!
+    const nextEval = evaluateDailyTrainingPlan(exec.state, cfg);
+    expect(nextEval.playerStatus['ms_cm_08']).toBe('ACTIVE');
+    expect(nextEval.playerStatus['ms_mf_10']).toBe('ACTIVE');
+    expect(nextEval.playerStatus['ms_fw_11']).toBe('OVER_CAP');
+    expect(nextEval.playerStatus['ms_lw_07']).toBe('ACTIVE');
+    expect(nextEval.playerStatus['ms_st_09']).toBe('ACTIVE');
   });
 
   test('runDailyTrainingPlan runs all zones atomically, is idempotent, and Day 2 inherits + auto-rests low fitness', () => {
@@ -788,9 +844,10 @@ describe('M3+ — Persistent Spatial Drag-and-Drop DailyTrainingPlan', () => {
     expect(settled.state.trainingPlan.assignments['ms_lw_07']).toBe('pair');
     expect(settled.state.trainingPlan.assignments['ms_st_09']).toBe('pair');
     expect(settled.state.trainingPlan.assignments['ms_cb_04']).toBe('team');
-    // ms_cm_08 was auto-rested with clear note
+    // ms_cm_08 stays parked in 'solo' (NOT evicted!) with informational autoRestedNotes
     const cmName = exec1.state.roster.find((p) => p.id === 'ms_cm_08')!.name;
-    expect(settled.state.trainingPlan.assignments['ms_cm_08']).toBe('rest');
+    expect(settled.state.trainingPlan.assignments['ms_cm_08']).toBe('solo');
+    expect(evaluateDailyTrainingPlan(settled.state, cfg).playerStatus['ms_cm_08']).toBe('LOW_FITNESS');
     expect(settled.state.trainingPlan.autoRestedNotes.length).toBe(1);
     expect(settled.state.trainingPlan.autoRestedNotes[0].includes(cmName)).toBe(true);
     // Rested ms_fw_11 did NOT double-recover during settleWeekAndAdvance (stays 0.87!)

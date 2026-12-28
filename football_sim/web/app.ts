@@ -62,6 +62,7 @@ import {
   applyTacticsRecommendedTraining,
   assignStartersToTeamZone,
   DEFAULT_TRAINING_CONFIG,
+  evaluateDailyTrainingPlan,
   getPairChemistryLevel,
   getPlayersInTrainingZone,
   getTacticsTrainingRecommendation,
@@ -74,6 +75,8 @@ import {
   VENUE_FITNESS_COST,
   WEEKLY_REST_RECOVERY,
   ZONE_CAPS,
+  type DailyTrainingPlanEvaluation,
+  type TrainingSlotStatus,
 } from '../club/training';
 import { createPlayerBrain, type BrainRegistryOverrides } from '../engine/brains/registry';
 import { derivePhysicsProfile, executeRestartKick, placePlayersForRestart, triggerRestart } from '../engine/physics';
@@ -684,7 +687,7 @@ class FootballManagerApp {
       this.renderTrainingView();
     });
 
-    // Team zone: assign all 5 starters one-click
+    // Team zone: assign all 5 starters one-click (low-fitness starters stay queued & auto-rest in-place!)
     document.getElementById('btn-assign-starters-team')?.addEventListener('click', () => {
       const res = assignStartersToTeamZone(this.season, this.getTrainingConfig());
       this.season = res.state;
@@ -693,7 +696,7 @@ class FootballManagerApp {
       this.renderHeader();
       this.renderTrainingView();
       if (res.skippedLowFitness.length > 0) {
-        this.showToast(res.reason ?? '部分首发体能不足，已自动留置休整区');
+        this.showToast(`已拉入首发 5 人（${res.skippedLowFitness.length} 名体能不足球员将在场内自动休整恢复）`);
       } else {
         this.showToast(`已将首发 5 人一键拉入全队合练场（${FORMATION_LABELS[this.season.trainingPlan.teamFormation]}）`);
       }
@@ -912,11 +915,11 @@ class FootballManagerApp {
   }
 
   private switchView(view: NavViewId): void {
-    if (view === 'match' && (!this.matchSession || this.matchSession.mode === 'exhibition')) {
+    if (view === 'match' && !this.matchSession) {
       if (this.season.phase === 'OFFSEASON') {
-        this.showToast('本赛季 14 轮已全部结束，请前往「联赛与流派」进入新赛季！');
+        this.showToast('本赛季 14 轮已全部结束，请前往「联赛天梯」完成休赛期结算！');
         view = 'league';
-      } else if (!this.matchSession) {
+      } else {
         this.startLeagueMatch();
       }
     }
@@ -1008,10 +1011,11 @@ class FootballManagerApp {
     const planSummaryEl = document.getElementById('hdr-plan-summary');
     if (planSummaryEl) {
       const plan = this.season.trainingPlan;
+      const evalRes = this.getPlanEvaluation();
       const alreadyDone =
         this.season.trainingSettledWeek === this.season.week &&
         this.season.lastTrainingReport?.season === this.season.season;
-      const activeCount = this.season.roster.filter((p) => (plan.assignments[p.id] ?? 'rest') !== 'rest').length;
+      const activeCount = this.season.roster.filter((p) => evalRes.playerStatus[p.id] === 'ACTIVE').length;
       const restCount = Math.max(0, this.season.roster.length - activeCount);
       if (alreadyDone) {
         planSummaryEl.textContent = '本轮训练已结算 · 待赛中';
@@ -1050,6 +1054,32 @@ class FootballManagerApp {
   // TAB 1: SPATIAL DRAG-AND-DROP DAILY TRAINING BOARD (All 4 Zones Live)
   // --------------------------------------------------------------------------
 
+  private getPlanEvaluation(): DailyTrainingPlanEvaluation {
+    return evaluateDailyTrainingPlan(this.season, this.getTrainingConfig());
+  }
+
+  private getOrderedPlayersInZone(evalRes: DailyTrainingPlanEvaluation, zone: TrainingZoneId): Player[] {
+    const byId = new Map(this.season.roster.map((p) => [p.id, p]));
+    const out: Player[] = [];
+    for (const pid of evalRes.zoneOrder[zone] ?? []) {
+      const pl = byId.get(pid);
+      if (pl) out.push(pl);
+    }
+    return out;
+  }
+
+  private renderSlotStatusPillHtml(status: TrainingSlotStatus | undefined, compact = false): string {
+    if (!status || status === 'ACTIVE' || status === 'REST') return '';
+    const recSuffix = this.settings.staminaEnabled ? ` · 休整 +${Math.round(WEEKLY_REST_RECOVERY * 100)}%` : '';
+    if (status === 'LOW_FITNESS') {
+      return `<span class="slot-status-pill is-low-fitness">${compact ? '体能不足 · 休整' : `体能不足${recSuffix}`}</span>`;
+    }
+    if (status === 'OVER_CAP') {
+      return `<span class="slot-status-pill">${compact ? '顺位待命' : `顺位待命${recSuffix}`}</span>`;
+    }
+    return `<span class="slot-status-pill">${compact ? '搭档恢复中' : `搭档恢复中${recSuffix}`}</span>`;
+  }
+
   private handleMovePlayerToZone(playerId: PlayerId, targetZone: TrainingZoneId): void {
     const prevZone = this.season.trainingPlan.assignments[playerId] ?? 'rest';
     if (prevZone === targetZone) {
@@ -1065,10 +1095,6 @@ class FootballManagerApp {
     }
 
     const movedPlayer = res.state.roster.find((p) => p.id === playerId);
-    const evictedPlayer = res.evictedPlayerId
-      ? res.state.roster.find((p) => p.id === res.evictedPlayerId)
-      : null;
-
     this.season = res.state;
     this.inspectedPlayerId = playerId;
     this.saveSeason();
@@ -1076,16 +1102,23 @@ class FootballManagerApp {
     this.renderHeader();
     this.renderTrainingView();
 
-    if (evictedPlayer && movedPlayer) {
-      this.showToast(`${movedPlayer.name} 已进入${ZONE_LABELS[targetZone]}（${evictedPlayer.name} 移回休整区）`);
-    } else if (movedPlayer && targetZone !== 'rest') {
-      this.showToast(`${movedPlayer.name} 已分配至${ZONE_LABELS[targetZone]}`);
+    if (movedPlayer && targetZone !== 'rest') {
+      const evalRes = this.getPlanEvaluation();
+      const st = evalRes.playerStatus[playerId];
+      if (st === 'LOW_FITNESS') {
+        this.showToast(`${movedPlayer.name} 已放入${ZONE_LABELS[targetZone]}（体能不足，本轮自动休整 +12%）`);
+      } else if (st === 'OVER_CAP') {
+        this.showToast(`${movedPlayer.name} 已加入${ZONE_LABELS[targetZone]}顺位队列（本轮休整待命）`);
+      } else {
+        this.showToast(`${movedPlayer.name} 已分配至${ZONE_LABELS[targetZone]}`);
+      }
     }
   }
 
   private refreshTrainingPreview(force = false): void {
     this.sanitizeTrainingSelections();
-    const pairPlayers = getPlayersInTrainingZone(this.season, 'pair');
+    const evalRes = this.getPlanEvaluation();
+    const pairPlayers = evalRes.activePlayersByZone.pair;
     if (pairPlayers.length !== 2) {
       this.lastPairPreviewKey = '';
       this.drillPlayback.frames = [];
@@ -1161,9 +1194,25 @@ class FootballManagerApp {
     `;
   }
 
+  private handleAdvanceOffseason(): void {
+    if (this.season.phase !== 'OFFSEASON') return;
+    const { state, summary } = advanceOffseason(this.season, this.getTrainingConfig());
+    this.season = state;
+    this.matchSession = null;
+    this.lastPairPreviewKey = '';
+    this.saveSeason();
+    this.syncDefaultTrainingSelections();
+    this.refreshTrainingPreview(true);
+    this.renderAll();
+    const move = summary.promoted ? '成功升级！' : summary.relegated ? '降级重整' : '保级留任';
+    this.showToast(
+      `第 ${summary.previousSeason} 季第 ${summary.finalRank} 名（${move}），排名奖金 ¥${summary.rankBonus}，退役 ${summary.retiredPlayers.length} 人 · 开启第 ${this.season.season} 赛季！`,
+    );
+  }
+
   private handleConfirmTrainingAndKickoff(): void {
     if (this.season.phase === 'OFFSEASON') {
-      this.switchView('league');
+      this.handleAdvanceOffseason();
       return;
     }
 
@@ -1189,17 +1238,30 @@ class FootballManagerApp {
     p: Player,
     idx: number,
     zone: TrainingZoneId,
-    opts: { compact?: boolean; showRemove?: boolean; extraHtml?: string } = {},
+    opts: {
+      compact?: boolean;
+      showRemove?: boolean;
+      extraHtml?: string;
+      slotStatus?: TrainingSlotStatus;
+      slotReason?: string;
+    } = {},
   ): string {
     const role = this.getPlayerRole(p);
     const stamPct = Math.round(p.preMatchFitness * 100);
     const inspected = p.id === this.inspectedPlayerId;
     const isCompact = opts.compact ?? false;
     const showRemove = opts.showRemove ?? zone !== 'rest';
+    const isInactive =
+      zone !== 'rest' &&
+      (opts.slotStatus === 'LOW_FITNESS' ||
+        opts.slotStatus === 'OVER_CAP' ||
+        opts.slotStatus === 'WAITING_PARTNER');
+    const titleAttr = opts.slotReason ? `title="${opts.slotReason}"` : '';
 
     if (zone === 'team') {
+      const statusPill = this.renderSlotStatusPillHtml(opts.slotStatus, true);
       return `
-        <div class="drag-player-card drag-player-card--team ${inspected ? 'is-inspected' : ''}" draggable="true" data-drag-player="${p.id}" data-player-zone="team">
+        <div class="drag-player-card drag-player-card--team ${inspected ? 'is-inspected' : ''} ${isInactive ? 'is-slot-inactive' : ''}" draggable="true" data-drag-player="${p.id}" data-player-zone="team" data-slot-status="${opts.slotStatus ?? 'ACTIVE'}" ${titleAttr}>
           <div class="drag-card-top">
             <span class="drag-grip" aria-hidden="true"><svg width="9" height="13"><use href="#icon-grip"></use></svg></span>
             <span class="pos-badge ${this.getPosBadgeClass(role)}">${role}</span>
@@ -1209,7 +1271,7 @@ class FootballManagerApp {
             </span>
           </div>
           <div class="drag-card-meta">
-            ${renderSchoolBadgeHtml(p.brainSpecies)}
+            ${statusPill || renderSchoolBadgeHtml(p.brainSpecies)}
             ${
               this.settings.staminaEnabled
                 ? `<span class="stamina-mini">
@@ -1223,8 +1285,9 @@ class FootballManagerApp {
       `;
     }
 
+    const statusPill = this.renderSlotStatusPillHtml(opts.slotStatus, false);
     return `
-      <div class="drag-player-card ${isCompact ? 'drag-player-card--compact' : ''} ${inspected ? 'is-inspected' : ''}" draggable="true" data-drag-player="${p.id}" data-player-zone="${zone}">
+      <div class="drag-player-card ${isCompact ? 'drag-player-card--compact' : ''} ${inspected ? 'is-inspected' : ''} ${isInactive ? 'is-slot-inactive' : ''}" draggable="true" data-drag-player="${p.id}" data-player-zone="${zone}" data-slot-status="${opts.slotStatus ?? 'ACTIVE'}" ${titleAttr}>
         <div class="drag-card-top">
           <span class="drag-grip" aria-hidden="true"><svg width="10" height="14"><use href="#icon-grip"></use></svg></span>
           <span class="pos-badge ${this.getPosBadgeClass(role)}">${role}</span>
@@ -1250,6 +1313,7 @@ class FootballManagerApp {
               : `<span class="stamina-pct num text-muted">评 ${getPlayerOverall(p)}</span>`
           }
         </div>
+        ${statusPill}
         ${opts.extraHtml ?? ''}
       </div>
     `;
@@ -1382,10 +1446,14 @@ class FootballManagerApp {
   private renderTrainingView(): void {
     this.sanitizeTrainingSelections();
     const plan = this.season.trainingPlan;
-    const restPlayers = getPlayersInTrainingZone(this.season, 'rest');
-    const pairPlayers = getPlayersInTrainingZone(this.season, 'pair');
-    const soloPlayers = getPlayersInTrainingZone(this.season, 'solo');
-    const teamPlayers = getPlayersInTrainingZone(this.season, 'team');
+    const evalRes = this.getPlanEvaluation();
+    const restPlayers = this.getOrderedPlayersInZone(evalRes, 'rest');
+    const pairAssigned = this.getOrderedPlayersInZone(evalRes, 'pair');
+    const soloAssigned = this.getOrderedPlayersInZone(evalRes, 'solo');
+    const teamAssigned = this.getOrderedPlayersInZone(evalRes, 'team');
+    const pairActive = evalRes.activePlayersByZone.pair;
+    const soloActive = evalRes.activePlayersByZone.solo;
+    const teamActive = evalRes.activePlayersByZone.team;
 
     // 0. Tactics → Training Linkage Recommendation Strip & Subtle Station Highlights
     const curForm = this.season.activeTactics.formation;
@@ -1420,19 +1488,30 @@ class FootballManagerApp {
     const restList = document.getElementById('training-rest-list');
     if (restList) {
       if (restPlayers.length === 0) {
-        restList.innerHTML = `<div class="empty-drop-slot" style="margin-top:8px">全员已安排训练 · 拖回此处即可安排休整</div>`;
+        restList.innerHTML = `<div class="empty-drop-slot" style="margin-top:8px">全员已分配场地 · 拖回此处或体能不足时自动休整</div>`;
       } else {
         restList.innerHTML = restPlayers
-          .map((p, idx) => this.renderDraggablePlayerCard(p, idx, 'rest', { showRemove: false }))
+          .map((p, idx) =>
+            this.renderDraggablePlayerCard(p, idx, 'rest', {
+              showRemove: false,
+              slotStatus: evalRes.playerStatus[p.id],
+              slotReason: evalRes.playerReasons[p.id],
+            }),
+          )
           .join('');
       }
     }
 
-    // 2. Hero Station: Pair Chemistry (2v2 + GK)
-    const pA = pairPlayers[0] ?? null;
-    const pB = pairPlayers[1] ?? null;
+    // 2. Hero Station: Pair Chemistry (2v2 + GK) — shows ALL assigned in zoneOrder; only first 2 fit are ACTIVE
+    const displayPairA = pairActive[0] ?? pairAssigned[0] ?? null;
+    const displayPairB = pairActive[1] ?? pairAssigned[1] ?? null;
     const pairCount = document.getElementById('pair-zone-count');
-    if (pairCount) pairCount.textContent = `${pairPlayers.length} / ${ZONE_CAPS.pair}`;
+    if (pairCount) {
+      pairCount.textContent =
+        pairAssigned.length > ZONE_CAPS.pair
+          ? `${pairActive.length}/${ZONE_CAPS.pair} (共${pairAssigned.length})`
+          : `${pairActive.length} / ${ZONE_CAPS.pair}`;
+    }
 
     const pairNudgeChk = document.getElementById('chk-pair-nudge-board') as HTMLInputElement | null;
     if (pairNudgeChk) pairNudgeChk.checked = plan.pairNudgeTeamwork;
@@ -1440,8 +1519,8 @@ class FootballManagerApp {
     const chemBadge = document.getElementById('pair-chem-badge');
     const wpBadge = document.getElementById('pair-wallpass-badge');
     if (chemBadge) {
-      if (pA && pB) {
-        const chem = getPairChem(this.season.pairChemistry, pA.id, pB.id);
+      if (displayPairA && displayPairB) {
+        const chem = getPairChem(this.season.pairChemistry, displayPairA.id, displayPairB.id);
         const lv = getPairChemistryLevel(chem);
         chemBadge.textContent = `默契 Lv.${lv} · ${Math.round(chem * 100)}%`;
       } else {
@@ -1449,8 +1528,8 @@ class FootballManagerApp {
       }
     }
     if (wpBadge) {
-      if (pA && pB) {
-        const avgWp = (this.getPlayerSkills(pA).wallPass + this.getPlayerSkills(pB).wallPass) / 2;
+      if (displayPairA && displayPairB) {
+        const avgWp = (this.getPlayerSkills(displayPairA).wallPass + this.getPlayerSkills(displayPairB).wallPass) / 2;
         wpBadge.hidden = false;
         wpBadge.textContent = `二过一 Lv.${getSkillLevel(avgWp)}`;
       } else {
@@ -1460,40 +1539,75 @@ class FootballManagerApp {
 
     const pairEmptyOverlay = document.getElementById('pair-canvas-empty');
     if (pairEmptyOverlay) {
-      pairEmptyOverlay.hidden = pairPlayers.length === 2;
-      if (pairPlayers.length === 1) {
-        pairEmptyOverlay.innerHTML = `<span>已放入 ${pA!.name} · 再拖入 1 名外场球员即可开启 2v2 默契演练</span>`;
-      } else if (pairPlayers.length === 0) {
-        pairEmptyOverlay.innerHTML = `<span>将 2 名外场球员拖入此处，开启 2v2 默契演练</span>`;
+      pairEmptyOverlay.hidden = pairActive.length === 2;
+      if (pairActive.length < 2) {
+        if (pairAssigned.length >= 2) {
+          pairEmptyOverlay.innerHTML = `<span>搭档体能恢复中 · 本轮自动休整 +${Math.round(WEEKLY_REST_RECOVERY * 100)}%，下轮自动续训</span>`;
+        } else if (pairAssigned.length === 1) {
+          pairEmptyOverlay.innerHTML = `<span>已放入 ${pairAssigned[0].name} · 再拖入 1 名外场球员即可开启 2v2 默契演练</span>`;
+        } else {
+          pairEmptyOverlay.innerHTML = `<span>将 2 名外场球员拖入此处，开启 2v2 默契演练</span>`;
+        }
       }
     }
 
     const pairSlots = document.getElementById('pair-assigned-slots');
     if (pairSlots) {
-      const slotAHtml = pA
-        ? this.renderDraggablePlayerCard(pA, 1, 'pair', { compact: true })
-        : `<div class="empty-drop-slot">拖入外场搭档 A</div>`;
-      const slotBHtml = pB
-        ? this.renderDraggablePlayerCard(pB, 2, 'pair', { compact: true })
-        : `<div class="empty-drop-slot">拖入外场搭档 B</div>`;
-      pairSlots.innerHTML = `${slotAHtml}<div class="pair-connector"></div>${slotBHtml}`;
+      const multi = pairAssigned.length > ZONE_CAPS.pair;
+      pairSlots.classList.toggle('is-queued-multi', multi);
+      if (multi) {
+        pairSlots.innerHTML = pairAssigned
+          .map((p, i) =>
+            this.renderDraggablePlayerCard(p, i + 1, 'pair', {
+              compact: true,
+              slotStatus: evalRes.playerStatus[p.id],
+              slotReason: evalRes.playerReasons[p.id],
+            }),
+          )
+          .join('');
+      } else {
+        const pA = pairAssigned[0] ?? null;
+        const pB = pairAssigned[1] ?? null;
+        const slotAHtml = pA
+          ? this.renderDraggablePlayerCard(pA, 1, 'pair', {
+              compact: true,
+              slotStatus: evalRes.playerStatus[pA.id],
+              slotReason: evalRes.playerReasons[pA.id],
+            })
+          : `<div class="empty-drop-slot">拖入外场搭档 A</div>`;
+        const slotBHtml = pB
+          ? this.renderDraggablePlayerCard(pB, 2, 'pair', {
+              compact: true,
+              slotStatus: evalRes.playerStatus[pB.id],
+              slotReason: evalRes.playerReasons[pB.id],
+            })
+          : `<div class="empty-drop-slot">拖入外场搭档 B</div>`;
+        pairSlots.innerHTML = `${slotAHtml}<div class="pair-connector"></div>${slotBHtml}`;
+      }
     }
 
-    // 3. Station 2: Solo Drill (max 2)
+    // 3. Station 2: Solo Drill (max 2 active; overflow stays queued & auto-steps up when someone rests)
     const soloCount = document.getElementById('solo-zone-count');
-    if (soloCount) soloCount.textContent = `${soloPlayers.length} / ${ZONE_CAPS.solo}`;
+    if (soloCount) {
+      soloCount.textContent =
+        soloAssigned.length > ZONE_CAPS.solo
+          ? `${soloActive.length}/${ZONE_CAPS.solo} (共${soloAssigned.length})`
+          : `${soloActive.length} / ${ZONE_CAPS.solo}`;
+    }
     const soloCostTag = document.getElementById('solo-cost-tag');
     if (soloCostTag) {
       soloCostTag.textContent = this.settings.staminaEnabled
-        ? `属性/球风打磨 · 体力 -${Math.round(VENUE_FITNESS_COST.solo_drill * 100)}%`
-        : '属性/球风打磨';
+        ? `体力 -${Math.round(VENUE_FITNESS_COST.solo_drill * 100)}%`
+        : '专项打磨';
     }
 
     const soloSlots = document.getElementById('solo-assigned-slots');
     if (soloSlots) {
-      const cards: string[] = soloPlayers.map((p, i) =>
+      const cards: string[] = soloAssigned.map((p, i) =>
         this.renderDraggablePlayerCard(p, i + 4, 'solo', {
           compact: true,
+          slotStatus: evalRes.playerStatus[p.id],
+          slotReason: evalRes.playerReasons[p.id],
           extraHtml: this.renderSoloFocusSelectHtml(p),
         }),
       );
@@ -1503,9 +1617,14 @@ class FootballManagerApp {
       soloSlots.innerHTML = cards.join('');
     }
 
-    // 4. Station 3: Team Scrimmage (up to 5)
+    // 4. Station 3: Team Scrimmage (up to 5 active; overflow/low-fitness stays queued in place)
     const teamCount = document.getElementById('team-zone-count');
-    if (teamCount) teamCount.textContent = `${teamPlayers.length} / ${ZONE_CAPS.team}`;
+    if (teamCount) {
+      teamCount.textContent =
+        teamAssigned.length > ZONE_CAPS.team
+          ? `${teamActive.length}/${ZONE_CAPS.team} (共${teamAssigned.length})`
+          : `${teamActive.length} / ${ZONE_CAPS.team}`;
+    }
 
     const curTeamForm = plan.teamFormation;
     const curMasteryPct = Math.round((this.season.formationMastery[curTeamForm] ?? 0) * 100);
@@ -1535,39 +1654,52 @@ class FootballManagerApp {
 
     const teamSlots = document.getElementById('team-assigned-slots');
     if (teamSlots) {
-      if (teamPlayers.length === 0) {
+      if (teamAssigned.length === 0) {
         teamSlots.innerHTML = `<div class="empty-drop-slot empty-drop-slot--wide">拖入 2~5 名球员合练阵型（不足 5 人自动陪练补齐），或点右上「一键拉入首发」</div>`;
       } else {
-        const cardsHtml = teamPlayers
-          .map((p, i) => this.renderDraggablePlayerCard(p, i + 10, 'team', { compact: true }))
+        const cardsHtml = teamAssigned
+          .map((p, i) =>
+            this.renderDraggablePlayerCard(p, i + 10, 'team', {
+              compact: true,
+              slotStatus: evalRes.playerStatus[p.id],
+              slotReason: evalRes.playerReasons[p.id],
+            }),
+          )
           .join('');
         const hintSlot =
-          teamPlayers.length < ZONE_CAPS.team
-            ? `<div class="empty-drop-slot">${teamPlayers.length < 2 ? '至少再拖入 1 人开练' : `还可拖入 ${ZONE_CAPS.team - teamPlayers.length} 人（不足自动陪练）`}</div>`
+          teamAssigned.length < ZONE_CAPS.team
+            ? `<div class="empty-drop-slot">${teamAssigned.length < 2 ? '至少再拖入 1 人开练' : `还可拖入 ${ZONE_CAPS.team - teamAssigned.length} 人（不足自动陪练）`}</div>`
             : '';
         teamSlots.innerHTML = `${cardsHtml}${hintSlot}`;
       }
     }
 
     this.bindTrainingBoardCardEvents();
-    this.renderTrainingInspector();
+    this.renderTrainingInspector(evalRes);
     this.renderTrainingCanvas();
     this.updateDrillScrubberDom();
   }
 
-  private renderTrainingInspector(): void {
+  private renderTrainingInspector(evalResInput?: DailyTrainingPlanEvaluation): void {
     const plan = this.season.trainingPlan;
+    const evalRes = evalResInput ?? this.getPlanEvaluation();
+    const pairActive = evalRes.activePlayersByZone.pair;
+    const pairAssigned = this.getOrderedPlayersInZone(evalRes, 'pair');
+    const soloActive = evalRes.activePlayersByZone.solo;
+    const teamActive = evalRes.activePlayersByZone.team;
+
     const primary =
       this.season.roster.find((p) => p.id === this.inspectedPlayerId) ??
-      getPlayersInTrainingZone(this.season, 'pair')[0] ??
+      pairActive[0] ??
+      pairAssigned[0] ??
       this.season.roster[0];
     if (!primary) return;
 
     const primaryZone: TrainingZoneId = plan.assignments[primary.id] ?? 'rest';
-    const pairPlayers = getPlayersInTrainingZone(this.season, 'pair');
+    const pairPool = pairActive.length === 2 ? pairActive : pairAssigned.slice(0, 2);
     const partner =
-      primaryZone === 'pair' && pairPlayers.length === 2
-        ? pairPlayers.find((p) => p.id !== primary.id) ?? null
+      primaryZone === 'pair' && pairPool.length === 2
+        ? pairPool.find((p) => p.id !== primary.id) ?? null
         : null;
 
     // Top player header with compact 过人 / 二过一 skill pills
@@ -1664,26 +1796,28 @@ class FootballManagerApp {
       }
     }
 
-    const soloPlayers = getPlayersInTrainingZone(this.season, 'solo');
-    const teamPlayers = getPlayersInTrainingZone(this.season, 'team');
-    const restPlayers = getPlayersInTrainingZone(this.season, 'rest');
-
-    const activeCount =
-      (pairPlayers.length === 2 ? 2 : 0) + soloPlayers.length + (teamPlayers.length >= 2 ? teamPlayers.length : 0);
-    const waitingCount = (pairPlayers.length === 1 ? 1 : 0) + (teamPlayers.length === 1 ? 1 : 0);
+    const activeCount = this.season.roster.filter((p) => evalRes.playerStatus[p.id] === 'ACTIVE').length;
+    const restTotalCount = Math.max(0, this.season.roster.length - activeCount);
+    const inZoneRestingCount = this.season.roster.filter((p) => {
+      const st = evalRes.playerStatus[p.id];
+      return st === 'LOW_FITNESS' || st === 'OVER_CAP' || st === 'WAITING_PARTNER';
+    }).length;
 
     const summaryLines: string[] = [];
-    if (pairPlayers.length === 2) {
-      const chem = getPairChem(this.season.pairChemistry, pairPlayers[0].id, pairPlayers[1].id);
+    if (pairActive.length === 2) {
+      const chem = getPairChem(this.season.pairChemistry, pairActive[0].id, pairActive[1].id);
       summaryLines.push(
-        `<span class="text-gold">双人配合</span> ${pairPlayers[0].name}×${pairPlayers[1].name}（Lv.${getPairChemistryLevel(chem)}）`,
+        `<span class="text-gold">双人配合</span> ${pairActive[0].name}×${pairActive[1].name}（Lv.${getPairChemistryLevel(chem)}）`,
       );
     }
-    if (soloPlayers.length > 0) {
-      summaryLines.push(`<span class="text-accent">个人专项</span> ${soloPlayers.map((p) => p.name).join('、')} (+2~3)`);
+    if (soloActive.length > 0) {
+      summaryLines.push(`<span class="text-accent">个人专项</span> ${soloActive.map((p) => p.name).join('、')}`);
     }
-    if (teamPlayers.length >= 2) {
-      summaryLines.push(`<span class="text-accent">全队合练</span> ${plan.teamFormation}（${teamPlayers.length}人）`);
+    if (teamActive.length >= 2) {
+      summaryLines.push(`<span class="text-accent">全队合练</span> ${plan.teamFormation}（${teamActive.length}人）`);
+    }
+    if (inZoneRestingCount > 0) {
+      summaryLines.push(`<span class="text-muted">场内自动休整/顺位待命 ${inZoneRestingCount} 人</span>`);
     }
     if (summaryLines.length === 0) {
       summaryLines.push(`<span class="text-muted">全员休整蓄力，直接迎战本轮联赛</span>`);
@@ -1693,7 +1827,7 @@ class FootballManagerApp {
     if (digestEl) {
       digestEl.innerHTML = `
         <div class="outcome-hero">
-          <span class="outcome-hero-label">生效参训 <strong class="num text-accent">${activeCount} 人</strong> · 休整 <strong class="num text-ink">${restPlayers.length + waitingCount} 人</strong></span>
+          <span class="outcome-hero-label">生效参训 <strong class="num text-accent">${activeCount} 人</strong> · 休整 <strong class="num text-ink">${restTotalCount} 人</strong></span>
           <span class="text-muted num" style="font-size:11.5px">${this.settings.staminaEnabled ? '休整 +12%' : '体能关闭'}</span>
         </div>
         <div class="digest-pills">${summaryLines.join('<span class="text-muted"> · </span>')}</div>
@@ -1754,10 +1888,13 @@ class FootballManagerApp {
       this.season.trainingSettledWeek === this.season.week &&
       this.season.lastTrainingReport?.season === this.season.season;
 
-    if (ctaBtn) ctaBtn.disabled = false;
+    if (ctaBtn) {
+      ctaBtn.disabled = false;
+      ctaBtn.classList.toggle('is-offseason-cta', this.season.phase === 'OFFSEASON');
+    }
     if (this.season.phase === 'OFFSEASON') {
-      if (ctaLabel) ctaLabel.textContent = '前往休赛期结算';
-      if (ctaFoot) ctaFoot.textContent = '本赛季 14 轮已全部结束 · 进入联赛页开启新赛季';
+      if (ctaLabel) ctaLabel.textContent = `休赛期结算 · 开启第 ${this.season.season + 1} 赛季`;
+      if (ctaFoot) ctaFoot.textContent = `第 ${this.season.season} 赛季 14 轮已完结 · 点击立即结算开启新赛季`;
     } else if (alreadySettled) {
       if (ctaLabel) ctaLabel.textContent = '继续本轮比赛';
       if (ctaFoot) {
@@ -1926,6 +2063,10 @@ class FootballManagerApp {
   }
 
   private startExhibitionMatch(homeSpec: ExhibitionSpeciesChoice, awaySpec: ExhibitionSpeciesChoice): void {
+    if (this.season.phase === 'OFFSEASON') {
+      this.showToast('请先完成休赛期结算开启新赛季');
+      return;
+    }
     const seed = (Date.now() & 0x7fffffff) ^ 0x4123;
     const rng = new ClubRng(seed);
     const buildSquad = (choice: ExhibitionSpeciesChoice, prefix: string): Player[] => {
@@ -3306,18 +3447,18 @@ class FootballManagerApp {
 
     // Bottom Sticky Kickoff CTA & Training Sync Note in Squad Inspector
     const syncNote = document.getElementById('squad-training-sync-note');
+    const kickBtn = document.getElementById('btn-squad-kickoff');
     const kickLabel = document.getElementById('btn-squad-kickoff-label');
     const alreadySettled =
       this.season.trainingSettledWeek === this.season.week &&
       this.season.lastTrainingReport?.season === this.season.season;
-    const pairLen = getPlayersInTrainingZone(this.season, 'pair').length;
-    const soloLen = getPlayersInTrainingZone(this.season, 'solo').length;
-    const teamLen = getPlayersInTrainingZone(this.season, 'team').length;
-    const activeTrainees = (pairLen === 2 ? 2 : 0) + soloLen + (teamLen >= 2 ? teamLen : 0);
+    const squadEval = this.getPlanEvaluation();
+    const activeTrainees = this.season.roster.filter((p) => squadEval.playerStatus[p.id] === 'ACTIVE').length;
 
+    kickBtn?.classList.toggle('is-offseason-cta', this.season.phase === 'OFFSEASON');
     if (syncNote) {
       if (this.season.phase === 'OFFSEASON') {
-        syncNote.textContent = '本赛季 14 轮已全部结束 · 前往联赛天梯开启新赛季';
+        syncNote.textContent = `第 ${this.season.season} 赛季 14 轮已完结 · 点击立即结算开启新赛季`;
       } else if (alreadySettled) {
         syncNote.textContent = `第 ${this.season.week} 轮今日训练已结算 · 可直接回到比赛`;
       } else {
@@ -3327,7 +3468,7 @@ class FootballManagerApp {
     if (kickLabel) {
       kickLabel.textContent =
         this.season.phase === 'OFFSEASON'
-          ? '前往休赛期结算'
+          ? `休赛期结算 · 开启第 ${this.season.season + 1} 赛季`
           : alreadySettled
             ? '继续本轮比赛'
             : '确认阵容战术 · 立即开赛';
@@ -3600,24 +3741,67 @@ class FootballManagerApp {
   private renderLeagueView(): void {
     const titleEl = document.getElementById('league-title');
     const metaEl = document.getElementById('league-season-meta');
+    const isOffseason = this.season.phase === 'OFFSEASON';
     if (titleEl) titleEl.textContent = `${DIVISION_NAMES[this.season.division]}积分榜`;
-    if (metaEl) metaEl.textContent = `第 ${this.season.season} 赛季 · 第 ${this.season.week}/${LEAGUE_ROUNDS_PER_SEASON} 轮`;
+    if (metaEl) {
+      metaEl.textContent = isOffseason
+        ? `第 ${this.season.season} 赛季已完结 · 共 ${LEAGUE_ROUNDS_PER_SEASON} 轮`
+        : `第 ${this.season.season} 赛季 · 第 ${this.season.week}/${LEAGUE_ROUNDS_PER_SEASON} 轮`;
+    }
+
+    const sorted = getSortedStandings(this.season);
+    const userIdx = sorted.findIndex((s) => s.teamId === USER_CLUB_ID);
+    const userRank = Math.max(1, userIdx + 1);
+    const userRow = sorted[userIdx] ?? sorted[0];
 
     const headAct = document.getElementById('league-head-actions');
-    if (headAct) {
-      if (this.season.phase === 'OFFSEASON') {
-        headAct.innerHTML = `<button id="btn-advance-offseason" class="btn-sub-action is-primary" style="padding:0 14px;height:30px" type="button">休赛期结算 · 开启新赛季</button>`;
+    const bannerEl = document.getElementById('league-offseason-banner');
+    if (isOffseason) {
+      if (headAct) headAct.innerHTML = '';
+      if (bannerEl && userRow) {
+        const gd = userRow.gf - userRow.ga;
+        const gdStr = gd >= 0 ? `+${gd}` : `${gd}`;
+        const canPromote = this.season.division > 1 && userRank <= 2;
+        const willRelegate = this.season.division < 3 && userRank >= 7;
+        const badgeText =
+          userRank === 1
+            ? this.season.division === 1
+              ? '超级联赛冠军！'
+              : '冠军 · 升级！'
+            : canPromote
+              ? '前二升级区'
+              : willRelegate
+                ? '降级重整区'
+                : '保级完赛';
+        const badgeCls = userRank === 1 ? 'is-gold' : willRelegate ? 'is-danger' : '';
+        const iconHref = userRank <= 2 ? '#icon-trophy' : '#icon-star';
+        bannerEl.hidden = false;
+        bannerEl.innerHTML = `
+          <div class="offseason-banner-left">
+            <span class="offseason-banner-icon"><svg width="22" height="22" aria-hidden="true"><use href="${iconHref}"></use></svg></span>
+            <div>
+              <div class="offseason-banner-head">
+                <h3 class="offseason-banner-title">第 ${this.season.season} 赛季完结 · 最终第 ${userRank} 名</h3>
+                <span class="offseason-rank-badge ${badgeCls}">${badgeText}</span>
+              </div>
+              <div class="offseason-banner-sub num">${DIVISION_NAMES[this.season.division]} · ${userRow.pts} 积分 · 进 ${userRow.gf} 失 ${userRow.ga} · 净胜球 ${gdStr}</div>
+            </div>
+          </div>
+          <button id="btn-advance-offseason" class="btn-primary-cta btn-offseason-settle" type="button">
+            <span>休赛期结算 · 开启第 ${this.season.season + 1} 赛季</span>
+            <svg width="14" height="14" aria-hidden="true"><use href="#icon-play"></use></svg>
+          </button>
+        `;
         document.getElementById('btn-advance-offseason')?.addEventListener('click', () => {
-          const { state, summary } = advanceOffseason(this.season, this.getTrainingConfig());
-          this.season = state;
-          this.saveSeason();
-          this.syncDefaultTrainingSelections();
-          this.refreshTrainingPreview();
-          this.renderAll();
-          const move = summary.promoted ? '成功升级！' : summary.relegated ? '降级重整' : '保级留任';
-          this.showToast(`第 ${summary.previousSeason} 季第 ${summary.finalRank} 名（${move}），奖金 ¥${summary.rankBonus}，退役 ${summary.retiredPlayers.length} 人`);
+          this.handleAdvanceOffseason();
         });
-      } else {
+      }
+    } else {
+      if (bannerEl) {
+        bannerEl.hidden = true;
+        bannerEl.innerHTML = '';
+      }
+      if (headAct) {
         headAct.innerHTML = `<button id="btn-go-matchday" class="btn-secondary" type="button">进入第 ${this.season.week} 轮比赛</button>`;
         document.getElementById('btn-go-matchday')?.addEventListener('click', () => this.handleConfirmTrainingAndKickoff());
       }
@@ -3626,7 +3810,6 @@ class FootballManagerApp {
     // Standings table
     const standingsMount = document.getElementById('league-standings-mount');
     if (standingsMount) {
-      const sorted = getSortedStandings(this.season);
       standingsMount.innerHTML = `
         <table class="data-table">
           <thead>
@@ -3692,11 +3875,11 @@ class FootballManagerApp {
 
       launcher.innerHTML = `
         <div class="arena-select-row">
-          <select id="sel-exh-home" class="select-input">${renderOpts(this.exhibitionHomeSpecies)}</select>
+          <select id="sel-exh-home" class="select-input" ${isOffseason ? 'disabled' : ''}>${renderOpts(this.exhibitionHomeSpecies)}</select>
           <span class="text-muted" style="text-align:center">VS</span>
-          <select id="sel-exh-away" class="select-input">${renderOpts(this.exhibitionAwaySpecies)}</select>
+          <select id="sel-exh-away" class="select-input" ${isOffseason ? 'disabled' : ''}>${renderOpts(this.exhibitionAwaySpecies)}</select>
         </div>
-        <button id="btn-launch-exhibition" class="btn-primary-cta" style="height:38px;font-size:13.5px" type="button">立即开打流派对抗赛</button>
+        <button id="btn-launch-exhibition" class="btn-primary-cta ${isOffseason ? 'is-disabled-offseason' : ''}" style="height:38px;font-size:13.5px" type="button" ${isOffseason ? 'disabled' : ''}>${isOffseason ? '休赛期结算后开放' : '立即开打流派对抗赛'}</button>
       `;
 
       document.getElementById('sel-exh-home')?.addEventListener('change', (ev) => {
