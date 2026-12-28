@@ -162,6 +162,7 @@ export interface RestartState {
 }
 
 export type TeamPhase = 'ATTACK' | 'DEFEND';
+export type MentalityId = 'PARK_THE_BUS' | 'BALANCED' | 'ALL_OUT_ATTACK';
 export type ShoutId = 'HIGH_PRESS' | 'COUNTER_BLOCK' | 'WING_OVERLOAD';
 
 export interface ActiveShout {
@@ -330,6 +331,7 @@ export interface BallRuntime {
 export interface TeamRuntimeState {
   team: TeamId;
   formation: FormationId;
+  mentality: MentalityId;
   mastery: number;
   phase: TeamPhase;
   pendingPhase: PendingPhase | null;
@@ -343,6 +345,8 @@ export interface TeamRuntimeState {
   score: number;
   kPressEff: number;
   kCoverEff: number;
+  freeRadius: number;
+  tetherStrength: number;
 }
 
 export interface DecisionContext {
@@ -381,7 +385,7 @@ export interface IPlayerBrain {
 export interface MatchEvent {
   tick: number;
   activeTick: number;
-  type: 'GOAL' | 'SHOT' | 'SAVE' | 'TACKLE' | 'PASS' | 'INTERCEPT' | 'RESTART' | 'SHOUT' | 'SUB' | 'HALFTIME' | 'FULLTIME';
+  type: 'GOAL' | 'SHOT' | 'SAVE' | 'TACKLE' | 'PASS' | 'INTERCEPT' | 'RESTART' | 'SHOUT' | 'TACTIC' | 'SUB' | 'HALFTIME' | 'FULLTIME';
   team?: TeamId;
   actorId?: PlayerId;
   targetId?: PlayerId;
@@ -494,6 +498,8 @@ export interface Scenario {
   matchConfig: MatchConfig;
   homeFormation: FormationId;
   awayFormation: FormationId;
+  homeMentality?: MentalityId;
+  awayMentality?: MentalityId;
   homePlayers: Player[]; // length 5 (index 0 = GK) or subset for micro-drills
   awayPlayers: Player[];
   homeMastery?: number;

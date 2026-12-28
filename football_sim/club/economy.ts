@@ -12,6 +12,7 @@ import {
   type FormationSelection,
   type MatchConfig,
   type MatchResult,
+  type MentalityId,
   type Player,
   type PlayerId,
   type Scenario,
@@ -28,11 +29,17 @@ import {
   buildMarketPool,
   computeSaleValue,
   computeWeeklyWage,
+  createDefaultTrainingPlan,
+  deriveClubMonogram,
   generateAcademyRescuePlayer,
   generateDoubleRoundRobinSchedule,
   getPlayerOverall,
 } from './generator';
-import { DEFAULT_TRAINING_CONFIG, WEEKLY_REST_RECOVERY } from './training';
+import {
+  DEFAULT_TRAINING_CONFIG,
+  WEEKLY_REST_RECOVERY,
+  reconcileTrainingPlanForNextWeek,
+} from './training';
 
 export const LEAGUE_ROUNDS_PER_SEASON = 14;
 export const MIN_SQUAD_SIZE = 5;
@@ -85,9 +92,37 @@ export function getSortedStandings(state: SeasonState): SeasonState['standings']
 }
 
 function cloneFullState(state: ClubSeasonState): ClubSeasonState {
+  const clonedFocus: ClubSeasonState['trainingPlan']['soloFocus'] = {};
+  if (state.trainingPlan?.soloFocus) {
+    for (const [k, v] of Object.entries(state.trainingPlan.soloFocus)) {
+      clonedFocus[k] = { ...v };
+    }
+  }
   return {
     ...state,
     settledWeeks: [...state.settledWeeks],
+    trainingPlan: state.trainingPlan
+      ? {
+          assignments: { ...state.trainingPlan.assignments },
+          soloFocus: clonedFocus,
+          pairNudgeTeamwork: state.trainingPlan.pairNudgeTeamwork,
+          teamFormation: state.trainingPlan.teamFormation,
+          inheritedFromWeek: state.trainingPlan.inheritedFromWeek,
+          autoRestedNotes: [...state.trainingPlan.autoRestedNotes],
+        }
+      : createDefaultTrainingPlan(state.roster, state.activeTactics.formation, null),
+    lastTrainingReport: state.lastTrainingReport
+      ? {
+          ...state.lastTrainingReport,
+          items: state.lastTrainingReport.items.map((item) => ({
+            ...item,
+            playerIds: [...item.playerIds],
+            detail: item.detail ? { ...item.detail } : undefined,
+          })),
+          highlights: [...state.lastTrainingReport.highlights],
+        }
+      : null,
+    trainingSettledWeek: state.trainingSettledWeek ?? null,
     roster: state.roster.map((p) =>
       p.position === 'GK'
         ? { ...p, stats: { ...p.stats }, potentialCap: { ...p.potentialCap } }
@@ -257,6 +292,15 @@ export interface EconomyActionResult<T = undefined> {
   data?: T;
 }
 
+function collectUsedLeagueNames(state: SeasonState): Set<string> {
+  const used = new Set<string>();
+  for (const p of state.roster) used.add(p.name);
+  for (const c of state.aiClubs) {
+    for (const p of c.roster) used.add(p.name);
+  }
+  return used;
+}
+
 export function rerollMarket(state: ClubSeasonState): EconomyActionResult<{ fee: number }> {
   const fee = getMarketRerollFee(state.market.rerollsUsed);
   if (state.coins < fee) {
@@ -269,7 +313,15 @@ export function rerollMarket(state: ClubSeasonState): EconomyActionResult<{ fee:
     ? next.market.listings.find((p) => p.id === next.market.frozenPlayerId) ?? null
     : null;
   const rng = new ClubRng(next.seed ^ (next.season * 9973) ^ (next.week * 331) ^ (next.market.rerollsUsed * 7919));
-  next.market.listings = buildMarketPool(rng, next.season, next.week, next.division, MARKET_LISTING_COUNT, frozen);
+  next.market.listings = buildMarketPool(
+    rng,
+    next.season,
+    next.week,
+    next.division,
+    MARKET_LISTING_COUNT,
+    frozen,
+    collectUsedLeagueNames(next)
+  );
   return { ok: true, state: next, data: { fee } };
 }
 
@@ -307,6 +359,18 @@ export interface TrialScrimmageReport {
     interceptions: number;
   };
   fee: number;
+}
+
+export function getRivalMentality(formation: FormationId): MentalityId {
+  if (formation === '3-1') return 'PARK_THE_BUS';
+  if (formation === '2-1-1') return 'ALL_OUT_ATTACK';
+  return 'BALANCED';
+}
+
+export function setDefaultMentality(state: ClubSeasonState, mentality: MentalityId): ClubSeasonState {
+  const next = cloneFullState(state);
+  next.defaultMentality = mentality;
+  return next;
 }
 
 /**
@@ -360,6 +424,8 @@ export function runTrialScrimmage(
     },
     homeFormation: next.activeTactics.formation,
     awayFormation: rival.formation,
+    homeMentality: next.defaultMentality ?? 'BALANCED',
+    awayMentality: getRivalMentality(rival.formation),
     homePlayers,
     awayPlayers,
     homeMastery: next.formationMastery[next.activeTactics.formation] ?? 0.5,
@@ -417,8 +483,12 @@ export function signMarketPlayer(
   if (next.market.frozenPlayerId === playerId) {
     next.market.frozenPlayerId = null;
   }
+  const reconciled = reconcileTrainingPlanForNextWeek(next, DEFAULT_TRAINING_CONFIG, {
+    keepInherited: true,
+    checkFitness: false,
+  });
 
-  return { ok: true, state: next, data: { player: signed, cost: signed.contractValue } };
+  return { ok: true, state: reconciled, data: { player: signed, cost: signed.contractValue } };
 }
 
 export function sellRosterPlayer(
@@ -451,8 +521,12 @@ export function sellRosterPlayer(
   next.coins += saleValue;
   // NOTE: weeklyWageLiability is NOT reduced before settlement (owed for current week!)
   repairLineupAndBench(next);
+  const reconciled = reconcileTrainingPlanForNextWeek(next, DEFAULT_TRAINING_CONFIG, {
+    keepInherited: true,
+    checkFitness: false,
+  });
 
-  return { ok: true, state: next, data: { player: removed, saleValue } };
+  return { ok: true, state: reconciled, data: { player: removed, saleValue } };
 }
 
 /**
@@ -484,6 +558,9 @@ export function runUserLeagueMatch(
     frameStride: matchConfig?.frameStride ?? 2,
   };
 
+  const userMentality: MentalityId = state.defaultMentality ?? 'BALANCED';
+  const rivalMentality: MentalityId = getRivalMentality(rival.formation);
+
   const sc: Scenario = {
     id: `league_S${state.season}_W${state.week}_${fixture.homeTeamId}_vs_${fixture.awayTeamId}`,
     controlledSide: userIsHome ? 'HOME' : 'AWAY',
@@ -492,6 +569,8 @@ export function runUserLeagueMatch(
     matchConfig: cfg,
     homeFormation: userIsHome ? state.activeTactics.formation : rival.formation,
     awayFormation: userIsHome ? rival.formation : state.activeTactics.formation,
+    homeMentality: userIsHome ? userMentality : rivalMentality,
+    awayMentality: userIsHome ? rivalMentality : userMentality,
     homePlayers: userIsHome ? userStarters : rivalStarters,
     awayPlayers: userIsHome ? rivalStarters : userStarters,
     homeMastery: userIsHome ? state.formationMastery[state.activeTactics.formation] : 0.55,
@@ -633,18 +712,26 @@ export function settleWeekAndAdvance(
   }
 
   // Non-training participants recover +0.12 preMatchFitness once/week
-  const restedSet = new Set(next.training.participantsThisWeek);
-  for (let i = 0; i < next.roster.length; i++) {
-    const p = next.roster[i];
-    if (!restedSet.has(p.id)) {
-      next.roster[i] = {
-        ...p,
-        preMatchFitness: Math.min(1.0, +(p.preMatchFitness + WEEKLY_REST_RECOVERY).toFixed(4)),
-      };
+  // (Skip if runDailyTrainingPlan already applied rest recovery for this week!)
+  const alreadyRecoveredByDailyPlan = next.trainingSettledWeek === next.week;
+  if (!alreadyRecoveredByDailyPlan) {
+    const restedSet = new Set(next.training.participantsThisWeek);
+    for (let i = 0; i < next.roster.length; i++) {
+      const p = next.roster[i];
+      if (!restedSet.has(p.id)) {
+        next.roster[i] = {
+          ...p,
+          preMatchFitness: Math.min(1.0, +(p.preMatchFitness + WEEKLY_REST_RECOVERY).toFixed(4)),
+        };
+      }
     }
   }
 
   // Record idempotency guards BEFORE advancing week
+  const prevWeek = next.week;
+  if (userPlayed) {
+    next.matchesCompleted = (next.matchesCompleted ?? 0) + 1;
+  }
   next.lastSettledWeekId = weekId;
   next.settledWeeks.push(weekId);
 
@@ -654,9 +741,11 @@ export function settleWeekAndAdvance(
     participantsThisWeek: [],
     settledDrillIds: [],
   };
+  next.trainingSettledWeek = null;
   next.weeklyWageLiability = next.roster.reduce((sum, p) => sum + p.weeklyWage, 0);
 
   let advancedToOffseason = false;
+  let finalState = next;
   if (next.week >= LEAGUE_ROUNDS_PER_SEASON) {
     next.phase = 'OFFSEASON';
     advancedToOffseason = true;
@@ -667,16 +756,28 @@ export function settleWeekAndAdvance(
       ? next.market.listings.find((p) => p.id === next.market.frozenPlayerId) ?? null
       : null;
     next.market = {
-      listings: buildMarketPool(rng, next.season, next.week, next.division, MARKET_LISTING_COUNT, frozen),
+      listings: buildMarketPool(
+        rng,
+        next.season,
+        next.week,
+        next.division,
+        MARKET_LISTING_COUNT,
+        frozen,
+        collectUsedLeagueNames(next)
+      ),
       frozenPlayerId: frozen ? frozen.id : null,
       rerollsUsed: 0,
       scoutedPlayerIds: next.market.scoutedPlayerIds,
     };
+    finalState = reconcileTrainingPlanForNextWeek(next, trainingConfig, {
+      markInheritedFromWeek: prevWeek,
+      checkFitness: true,
+    });
   }
 
   return {
     alreadySettled: false,
-    state: next,
+    state: finalState,
     summary: {
       weekId,
       userScore: [userGF, userGA],
@@ -834,20 +935,35 @@ export function advanceOffseason(
     participantsThisWeek: [],
     settledDrillIds: [],
   };
+  next.trainingSettledWeek = null;
+  next.lastTrainingReport = null;
   next.weeklyWageLiability = next.roster.reduce((sum, p) => sum + p.weeklyWage, 0);
 
   const frozen = next.market.frozenPlayerId
     ? next.market.listings.find((p) => p.id === next.market.frozenPlayerId) ?? null
     : null;
   next.market = {
-    listings: buildMarketPool(rng, next.season, 1, next.division, MARKET_LISTING_COUNT, frozen),
+    listings: buildMarketPool(
+      rng,
+      next.season,
+      1,
+      next.division,
+      MARKET_LISTING_COUNT,
+      frozen,
+      collectUsedLeagueNames(next)
+    ),
     frozenPlayerId: frozen ? frozen.id : null,
     rerollsUsed: 0,
     scoutedPlayerIds: next.market.scoutedPlayerIds,
   };
 
+  const reconciled = reconcileTrainingPlanForNextWeek(next, trainingConfig, {
+    markInheritedFromWeek: null,
+    checkFitness: true,
+  });
+
   return {
-    state: next,
+    state: reconciled,
     summary: {
       previousSeason,
       finalRank,
@@ -894,10 +1010,103 @@ export function deserializeSeasonState(json: string): ClubSeasonState {
     : parsed.lastSettledWeekId
       ? [parsed.lastSettledWeekId]
       : [];
+  const hasValidPlan =
+    parsed.trainingPlan &&
+    typeof parsed.trainingPlan === 'object' &&
+    parsed.trainingPlan.assignments &&
+    typeof parsed.trainingPlan.assignments === 'object';
+  const trainingPlan = hasValidPlan
+    ? {
+        assignments: { ...parsed.trainingPlan!.assignments },
+        soloFocus: parsed.trainingPlan!.soloFocus ? { ...parsed.trainingPlan!.soloFocus } : {},
+        pairNudgeTeamwork: Boolean(parsed.trainingPlan!.pairNudgeTeamwork),
+        teamFormation: parsed.trainingPlan!.teamFormation ?? parsed.activeTactics.formation,
+        inheritedFromWeek:
+          typeof parsed.trainingPlan!.inheritedFromWeek === 'number'
+            ? parsed.trainingPlan!.inheritedFromWeek
+            : null,
+        autoRestedNotes: Array.isArray(parsed.trainingPlan!.autoRestedNotes)
+          ? [...parsed.trainingPlan!.autoRestedNotes]
+          : [],
+      }
+    : createDefaultTrainingPlan(parsed.roster, parsed.activeTactics.formation, null);
+
   const state: ClubSeasonState = {
     ...(parsed as ClubSeasonState),
     settledWeeks,
     bailoutsUsedThisSeason: typeof parsed.bailoutsUsedThisSeason === 'number' ? parsed.bailoutsUsedThisSeason : 0,
+    clubMonogram:
+      typeof parsed.clubMonogram === 'string' && parsed.clubMonogram.trim().length > 0
+        ? parsed.clubMonogram
+        : deriveClubMonogram(typeof parsed.clubName === 'string' ? parsed.clubName : 'FC'),
+    clubRenamed: Boolean(parsed.clubRenamed),
+    renamePromptDismissed: Boolean(parsed.renamePromptDismissed),
+    matchesCompleted: typeof parsed.matchesCompleted === 'number' ? parsed.matchesCompleted : 0,
+    defaultMentality:
+      parsed.defaultMentality === 'PARK_THE_BUS' ||
+      parsed.defaultMentality === 'BALANCED' ||
+      parsed.defaultMentality === 'ALL_OUT_ATTACK'
+        ? parsed.defaultMentality
+        : 'BALANCED',
+    trainingPlan,
+    lastTrainingReport: parsed.lastTrainingReport ?? null,
+    trainingSettledWeek: typeof parsed.trainingSettledWeek === 'number' ? parsed.trainingSettledWeek : null,
   };
-  return state;
+  return reconcileTrainingPlanForNextWeek(state, DEFAULT_TRAINING_CONFIG, {
+    keepInherited: true,
+    checkFitness: false,
+  });
+}
+
+// =============================================================================
+// Post-Match 1–2 Club Rename Onboarding API
+// =============================================================================
+
+/**
+ * Returns true if the manager should be gently prompted to rename their starter club
+ * (only after matches 1–2, and never after renaming or dismissing).
+ */
+export function shouldPromptClubRename(state: ClubSeasonState): boolean {
+  const matches = state.matchesCompleted ?? 0;
+  return !state.clubRenamed && !state.renamePromptDismissed && matches >= 1 && matches <= 2;
+}
+
+/**
+ * Renames the user's club (2–16 chars after trimming), updates crest monogram and league standings row,
+ * and marks rename onboarding complete.
+ */
+export function renameUserClub(
+  state: ClubSeasonState,
+  newName: string
+): EconomyActionResult<{ clubName: string; clubMonogram: string }> {
+  const trimmed = newName.trim();
+  if (trimmed.length < 2 || trimmed.length > 16) {
+    return {
+      ok: false,
+      error: '俱乐部名称长度需为 2–16 个字符',
+      state,
+    };
+  }
+  const next = cloneFullState(state);
+  const monogram = deriveClubMonogram(trimmed);
+  next.clubName = trimmed;
+  next.clubMonogram = monogram;
+  next.clubRenamed = true;
+  next.renamePromptDismissed = true;
+  const userStanding = next.standings.find((s) => s.teamId === USER_CLUB_ID);
+  if (userStanding) userStanding.name = trimmed;
+  return {
+    ok: true,
+    state: next,
+    data: { clubName: trimmed, clubMonogram: monogram },
+  };
+}
+
+/**
+ * Dismisses the club rename onboarding prompt without changing the club name.
+ */
+export function dismissClubRenamePrompt(state: ClubSeasonState): ClubSeasonState {
+  const next = cloneFullState(state);
+  next.renamePromptDismissed = true;
+  return next;
 }

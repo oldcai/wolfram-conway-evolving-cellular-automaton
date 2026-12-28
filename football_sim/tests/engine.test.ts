@@ -13,13 +13,14 @@ import { ActionGroupedUtilityBrain, DEFAULT_HANDCRAFTED_WEIGHTS, flattenBrainWei
 import { createPlayerBrain } from '../engine/brains/registry';
 import { derivePhysicsProfile, detectIncomingOwnGoalShot, triggerRestart } from '../engine/physics';
 import { createMatchState, runScenario, stepMatchTick } from '../engine/simulator';
-import { activateShout } from '../engine/tactics';
+import { activateShout, setTeamFormation, setTeamMentality } from '../engine/tactics';
 import type {
   BrainSpeciesId,
   DecisionContext,
   FormationId,
   GkPlayer,
   MatchConfig,
+  MentalityId,
   OutfieldPlayer,
   Player,
   Scenario,
@@ -444,5 +445,137 @@ describe('Gate 0 — Engine Core Math, Determinism & State Machines', () => {
     expect(activateShout(st, 'HOME', 'HIGH_PRESS')).toBe(true);
     expect(st.home.shoutsLeft).toBe(2);
     expect(activateShout(st, 'HOME', 'COUNTER_BLOCK')).toBe(false); // global CD active
+  });
+
+  test('3 Tactical Mentalities (PARK_THE_BUS / BALANCED / ALL_OUT_ATTACK) & mid-match switchers separate team lines monotonically across ALL 4 brain species', () => {
+    // 1) Mid-match switcher API + event logging verification
+    const live = createMatchState(makeStandardScenario('1-2-1', '1-2-1'));
+    expect(live.home.mentality).toBe('BALANCED');
+    expect(setTeamMentality(live, 'HOME', 'BALANCED')).toBe(false); // no-op when unchanged
+    expect(setTeamMentality(live, 'HOME', 'ALL_OUT_ATTACK')).toBe(true);
+    expect(live.home.mentality).toBe('ALL_OUT_ATTACK');
+    expect(live.home.kCoverEff).toBe(1);
+    expect(live.home.kPressEff).toBeGreaterThanOrEqual(2);
+    expect(setTeamMentality(live, 'HOME', 'PARK_THE_BUS')).toBe(true);
+    expect(live.home.mentality).toBe('PARK_THE_BUS');
+    expect(live.home.kCoverEff).toBe(3);
+    expect(live.home.kPressEff).toBe(1);
+    expect(setTeamFormation(live, 'HOME', '3-1')).toBe(true);
+    expect(live.home.formation).toBe('3-1');
+    expect(live.players[1].role).toBe('LCB');
+    expect(live.players[2].role).toBe('CB');
+    expect(live.players[3].role).toBe('RCB');
+    expect(live.players[4].role).toBe('ST');
+    const tacticEvents = live.events.filter((e) => e.type === 'TACTIC');
+    expect(tacticEvents.length).toBe(3);
+
+    // 2) Monotonic mentality line separation across rule_utility, sparse_growth_rnn & nca_local_field
+    const speciesToTest: BrainSpeciesId[] = ['rule_utility', 'sparse_growth_rnn', 'nca_local_field'];
+    const mentalities: MentalityId[] = ['PARK_THE_BUS', 'BALANCED', 'ALL_OUT_ATTACK'];
+
+    for (const sp of speciesToTest) {
+      const avgOutfieldX: Record<MentalityId, number> = {
+        PARK_THE_BUS: 0,
+        BALANCED: 0,
+        ALL_OUT_ATTACK: 0,
+      };
+      const avgDefLineX: Record<MentalityId, number> = {
+        PARK_THE_BUS: 0,
+        BALANCED: 0,
+        ALL_OUT_ATTACK: 0,
+      };
+
+      const N = 6;
+      for (const m of mentalities) {
+        let sumTeamX = 0;
+        let sumDefX = 0;
+        let frameSamples = 0;
+        for (let s = 1; s <= N; s++) {
+          const sc = makeStandardScenario('1-2-1', '1-2-1', true, 7200, sp, sp);
+          sc.homeMentality = m;
+          sc.awayMentality = 'BALANCED';
+          sc.matchConfig.recordFrames = true;
+          sc.matchConfig.frameStride = 30;
+          const res = runScenario(sc, 900 + s);
+          expect(res.diagnostics.nanDetected).toBe(false);
+          expect(res.diagnostics.deadlockDetected).toBe(false);
+          sumDefX += res.diagnostics.homeAvgDefLineX;
+          for (const fr of res.frames) {
+            let fx = 0;
+            for (let slot = 1; slot <= 4; slot++) fx += fr.players[slot].x;
+            sumTeamX += fx / 4;
+            frameSamples++;
+          }
+        }
+        avgOutfieldX[m] = sumTeamX / Math.max(1, frameSamples);
+        avgDefLineX[m] = sumDefX / N;
+      }
+
+      // Strictly monotonic ordering on BOTH team average X and defensive line X for every species!
+      expect(avgOutfieldX.BALANCED).toBeGreaterThan(avgOutfieldX.PARK_THE_BUS);
+      expect(avgOutfieldX.ALL_OUT_ATTACK).toBeGreaterThan(avgOutfieldX.BALANCED + 2.0);
+      expect(avgOutfieldX.ALL_OUT_ATTACK).toBeGreaterThan(avgOutfieldX.PARK_THE_BUS + 3.0);
+      expect(avgDefLineX.BALANCED).toBeGreaterThan(avgDefLineX.PARK_THE_BUS + 1.5);
+      expect(avgDefLineX.ALL_OUT_ATTACK).toBeGreaterThan(avgDefLineX.BALANCED + 1.5);
+      expect(avgDefLineX.ALL_OUT_ATTACK).toBeGreaterThan(avgDefLineX.PARK_THE_BUS + 3.5);
+    }
+  });
+
+  test('NN-Compatible Formation-Keeping Harness bounds anchor deviation, prevents beehive clumping, and preserves goal scoring', () => {
+    const speciesList: BrainSpeciesId[] = ['rule_utility', 'cmaes_linear', 'sparse_growth_rnn', 'nca_local_field'];
+    let totalGoalsAll = 0;
+    let totalMatchesAll = 0;
+
+    for (const sp of speciesList) {
+      let sumAnchorDev = 0;
+      let totalActiveTicks = 0;
+      let clumpPairs = 0;
+      let totalOffballPairs = 0;
+      let maxCornerDwell = 0;
+
+      const N = 6;
+      for (let s = 1; s <= N; s++) {
+        const sc = makeStandardScenario('1-2-1', '1-2-1', true, 7200, sp, sp);
+        sc.matchConfig.recordFrames = true;
+        sc.matchConfig.frameStride = 30;
+        const res = runScenario(sc, 900 + s);
+        expect(res.diagnostics.nanDetected).toBe(false);
+        expect(res.diagnostics.deadlockDetected).toBe(false);
+
+        const tel = res.speciesTelemetry[sp];
+        sumAnchorDev += tel.sumAnchorDevMeters;
+        totalActiveTicks += tel.totalActiveTicks;
+        if (res.diagnostics.cornerDwellRatio > maxCornerDwell) {
+          maxCornerDwell = res.diagnostics.cornerDwellRatio;
+        }
+        totalGoalsAll += res.homeScore + res.awayScore;
+        totalMatchesAll++;
+
+        for (const fr of res.frames) {
+          for (const teamStart of [1, 6]) {
+            for (let a = teamStart; a < teamStart + 4; a++) {
+              if (a === fr.ownerSlot) continue;
+              for (let b = a + 1; b < teamStart + 4; b++) {
+                if (b === fr.ownerSlot) continue;
+                totalOffballPairs++;
+                const d = Math.hypot(fr.players[a].x - fr.players[b].x, fr.players[a].y - fr.players[b].y);
+                if (d < 2.5) clumpPairs++;
+              }
+            }
+          }
+        }
+      }
+
+      const meanAnchorDev = sumAnchorDev / Math.max(1, totalActiveTicks);
+      const clumpRate = clumpPairs / Math.max(1, totalOffballPairs);
+      // Bounded formation discipline & low anti-beehive clumping across all 4 species
+      expect(meanAnchorDev).toBeLessThan(6.0);
+      expect(clumpRate).toBeLessThan(0.06);
+      expect(maxCornerDwell).toBeLessThan(0.02);
+    }
+
+    const avgGoalsPerMatch = totalGoalsAll / Math.max(1, totalMatchesAll);
+    expect(avgGoalsPerMatch).toBeGreaterThanOrEqual(2.0);
+    expect(avgGoalsPerMatch).toBeLessThanOrEqual(6.0);
   });
 });

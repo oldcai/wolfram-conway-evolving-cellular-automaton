@@ -3,13 +3,18 @@ import {
   MIN_SQUAD_SIZE,
   advanceOffseason,
   deserializeSeasonState,
+  dismissClubRenamePrompt,
   getMarketRerollFee,
+  getRivalMentality,
   getSortedStandings,
+  renameUserClub,
   rerollMarket,
   runTrialScrimmage,
   sellRosterPlayer,
   serializeSeasonState,
+  setDefaultMentality,
   settleWeekAndAdvance,
+  shouldPromptClubRename,
   signMarketPlayer,
   toggleFreezeMarketPlayer,
 } from '../club/economy';
@@ -29,6 +34,7 @@ import {
   canApplyGrowth,
   computeSaleValue,
   createStarterClub,
+  generateEntropySeed,
   generatePlayer,
   getPlayerStatSum,
   getPlayerStatValues,
@@ -37,10 +43,19 @@ import {
 import {
   MIN_FITNESS_FLOOR,
   VENUE_FITNESS_COST,
+  ZONE_CAPS,
+  assignStartersToTeamZone,
   countAssistedGoalsBetween,
   getPairChemistryLevel,
+  getPlayersInTrainingZone,
+  movePlayerToTrainingZone,
   previewTrainingSession,
+  reconcileTrainingPlanForNextWeek,
+  runDailyTrainingPlan,
   runTrainingSession,
+  setPairNudgeTeamwork,
+  setSoloPlayerFocus,
+  setTeamTrainingFormation,
 } from '../club/training';
 import type { BrainSpeciesId, MatchEvent, Player, TrainingConfig } from '../engine/types';
 
@@ -144,33 +159,59 @@ describe('M3/M4 — Asymmetric Player Generator & Career Invariants', () => {
     expect(canApplyGrowth(rigged, 'power', 25)).toBe(false);
   });
 
-  test('createStarterClub(seed) builds 晨星联 FC (8 players, mixed species) + 7 rivals + 14-round schedule', () => {
+  test('createStarterClub(seed) builds 8-player mixed-species squad + 7 distinct rivals + unique names + 14-round schedule', () => {
     const state = createStarterClub(2026);
-    expect(state.clubName).toBe('晨星联 FC');
+    expect(state.clubName.length).toBeGreaterThanOrEqual(2);
+    expect(state.clubMonogram.length).toBe(2);
+    expect(state.clubRenamed).toBe(false);
+    expect(state.renamePromptDismissed).toBe(false);
+    expect(state.matchesCompleted).toBe(0);
     expect(state.roster.length).toBe(8);
     expect(state.bench.length).toBe(3);
 
-    const byName = (name: string) => state.roster.find((p) => p.name === name);
-    expect(byName('陈守')?.position).toBe('GK');
-    expect(byName('陈守')?.brainSpecies).toBe('rule_utility');
-    expect(byName('赵铁')?.brainSpecies).toBe('sparse_growth_rnn');
-    expect(byName('林羽')?.brainSpecies).toBe('cmaes_linear');
-    expect(byName('周明')?.brainSpecies).toBe('cmaes_linear');
-    expect(byName('陆远')?.brainSpecies).toBe('nca_local_field');
+    const byId = (id: string) => state.roster.find((p) => p.id === id);
+    expect(byId('ms_gk_01')?.position).toBe('GK');
+    expect(byId('ms_gk_01')?.brainSpecies).toBe('rule_utility');
+    expect(byId('ms_cb_04')?.brainSpecies).toBe('sparse_growth_rnn');
+    expect(byId('ms_lw_07')?.brainSpecies).toBe('cmaes_linear');
+    expect(byId('ms_cm_08')?.brainSpecies).toBe('cmaes_linear');
+    expect(byId('ms_st_09')?.brainSpecies).toBe('nca_local_field');
     expect(STARTER_SHIRT_NUMBERS['ms_lw_07']).toBe(7);
     expect(STARTER_SHIRT_NUMBERS['ms_st_09']).toBe(9);
     expect(STARTER_SHIRT_NUMBERS['ms_cm_08']).toBe(8);
     expect(STARTER_SHIRT_NUMBERS['ms_cb_04']).toBe(4);
     expect(STARTER_SHIRT_NUMBERS['ms_gk_01']).toBe(1);
 
-    // 7 distinct AI rival clubs with required names & mixed formations/species
+    // 7 distinct AI rival clubs with 8 unique club names & mixed formations/species
     expect(state.aiClubs.length).toBe(7);
-    const rivalNames = new Set(state.aiClubs.map((c) => c.name));
-    for (const expectedName of ['铁锤竞技', '蓝鲸联队', '星火城', '赤风体育', '灰狼竞技', '银翼俱乐部', '绿茵新星']) {
-      expect(rivalNames.has(expectedName)).toBe(true);
-    }
+    const allClubNames = new Set([state.clubName, ...state.aiClubs.map((c) => c.name)]);
+    expect(allClubNames.size).toBe(8);
     const formations = new Set(state.aiClubs.map((c) => c.formation));
     expect(formations.size).toBe(4);
+
+    // Zero duplicate player names across all 8 league clubs + initial market
+    const allPlayerNames = [
+      ...state.roster.map((p) => p.name),
+      ...state.aiClubs.flatMap((c) => c.roster.map((p) => p.name)),
+      ...state.market.listings.map((p) => p.name),
+    ];
+    expect(new Set(allPlayerNames).size).toBe(allPlayerNames.length);
+
+    // Determinism on explicit seed vs distinct names on different seeds
+    const sameSeed = createStarterClub(2026);
+    expect(sameSeed.clubName).toBe(state.clubName);
+    expect(sameSeed.roster.map((p) => p.name)).toEqual(state.roster.map((p) => p.name));
+
+    const otherSeed = createStarterClub(900123);
+    expect(otherSeed.clubName === state.clubName && otherSeed.roster[0].name === state.roster[0].name).toBe(false);
+    const sA = generateEntropySeed();
+    const sB = generateEntropySeed();
+    expect(typeof sA).toBe('number');
+    expect(sA).toBeGreaterThan(0);
+    expect(sB).toBeGreaterThan(0);
+    expect(createStarterClub(sA).roster.map((p) => p.name).join(',')).not.toBe(
+      createStarterClub(sB).roster.map((p) => p.name).join(',')
+    );
 
     // All players across starter + AI clubs pass asymmetry checks
     for (const p of state.roster) expect(validatePlayerAsymmetry(p)).toEqual([]);
@@ -607,5 +648,243 @@ describe('M4 — Transfer Market, Idempotent Settlement, Serialization & 5-Seaso
     expect(res.state.coins).toBe(0);
     expect(res.state.bailoutsUsedThisSeason).toBe(1);
     expect(res.state.roster.length).toBe(MIN_SQUAD_SIZE);
+  });
+});
+
+describe('M3+ — Persistent Spatial Drag-and-Drop DailyTrainingPlan', () => {
+  test('Default trainingPlan assigns #7+#9 to pair, #8 to solo, others to rest', () => {
+    const state = createStarterClub(2026);
+    expect(state.trainingPlan.inheritedFromWeek).toBeNull();
+    expect(state.trainingPlan.assignments['ms_lw_07']).toBe('pair');
+    expect(state.trainingPlan.assignments['ms_st_09']).toBe('pair');
+    expect(state.trainingPlan.assignments['ms_cm_08']).toBe('solo');
+    expect(state.trainingPlan.soloFocus['ms_cm_08']?.mode).toBe('stat');
+    expect(getPlayersInTrainingZone(state, 'pair').length).toBe(2);
+    expect(getPlayersInTrainingZone(state, 'solo').length).toBe(1);
+    expect(getPlayersInTrainingZone(state, 'team').length).toBe(0);
+    expect(getPlayersInTrainingZone(state, 'rest').length).toBe(5);
+    // Every roster player belongs to exactly one zone
+    expect(Object.keys(state.trainingPlan.assignments).length).toBe(state.roster.length);
+  });
+
+  test('movePlayerToTrainingZone enforces GK-in-pair ban, cap eviction, GK swap & fitness guard', () => {
+    let state = createStarterClub(2026);
+    const cfg: TrainingConfig = { weeklySlots: 2, fitnessCostEnabled: true };
+
+    // GK rejected in pair
+    const gkPair = movePlayerToTrainingZone(state, 'ms_gk_01', 'pair', cfg);
+    expect(gkPair.ok).toBe(false);
+    expect(gkPair.reason).toBe('双人配合场仅限外场球员');
+
+    // Moving a 3rd outfielder into full 'pair' (cap 2) gracefully evicts oldest occupant to 'rest'
+    expect(ZONE_CAPS.pair).toBe(2);
+    const evictPair = movePlayerToTrainingZone(state, 'ms_mf_10', 'pair', cfg);
+    expect(evictPair.ok).toBe(true);
+    expect(typeof evictPair.evictedPlayerId).toBe('string');
+    expect(getPlayersInTrainingZone(evictPair.state, 'pair').length).toBe(2);
+    expect(evictPair.state.trainingPlan.assignments[evictPair.evictedPlayerId!]).toBe('rest');
+    state = evictPair.state;
+
+    // Moving a second GK into 'team' swaps the first GK back to 'rest'
+    const teamGk1 = movePlayerToTrainingZone(state, 'ms_gk_01', 'team', cfg);
+    expect(teamGk1.ok).toBe(true);
+    const teamGk2 = movePlayerToTrainingZone(teamGk1.state, 'ms_gk_12', 'team', cfg);
+    expect(teamGk2.ok).toBe(true);
+    expect(teamGk2.evictedPlayerId).toBe('ms_gk_01');
+    expect(teamGk2.state.trainingPlan.assignments['ms_gk_01']).toBe('rest');
+    expect(teamGk2.state.trainingPlan.assignments['ms_gk_12']).toBe('team');
+    state = teamGk2.state;
+
+    // Tired player blocked when fitnessCostEnabled = true, allowed when false
+    const tired = {
+      ...state,
+      roster: state.roster.map((p) => (p.id === 'ms_cb_04' ? { ...p, preMatchFitness: 0.65 } : p)),
+    };
+    expect(movePlayerToTrainingZone(tired, 'ms_cb_04', 'solo', cfg).ok).toBe(false);
+    expect(
+      movePlayerToTrainingZone(tired, 'ms_cb_04', 'solo', { weeklySlots: 2, fitnessCostEnabled: false }).ok
+    ).toBe(true);
+
+    // assignStartersToTeamZone puts starting 5 into team and skips low-fitness starters
+    const starters = assignStartersToTeamZone(state, cfg);
+    expect(starters.ok).toBe(true);
+    expect(getPlayersInTrainingZone(starters.state, 'team').length).toBe(5);
+    expect(starters.skippedLowFitness.length).toBe(0);
+
+    // Manual soloFocus & formation helpers clear inheritedFromWeek
+    const inherited = {
+      ...starters.state,
+      trainingPlan: { ...starters.state.trainingPlan, inheritedFromWeek: 1 },
+    };
+    const focused = setSoloPlayerFocus(inherited, 'ms_cm_08', {
+      mode: 'style',
+      styleAxis: 'verticality',
+      styleDirection: 1,
+    });
+    expect(focused.ok).toBe(true);
+    expect(focused.state.trainingPlan.inheritedFromWeek).toBeNull();
+    expect(setTeamTrainingFormation(inherited, '2-2').trainingPlan.inheritedFromWeek).toBeNull();
+    expect(setPairNudgeTeamwork(inherited, true).trainingPlan.inheritedFromWeek).toBeNull();
+    // GK style focus rejected
+    expect(
+      setSoloPlayerFocus(inherited, 'ms_gk_01', { mode: 'style', styleAxis: 'teamwork', styleDirection: 1 }).ok
+    ).toBe(false);
+  });
+
+  test('runDailyTrainingPlan runs all zones atomically, is idempotent, and Day 2 inherits + auto-rests low fitness', () => {
+    const cfg: TrainingConfig = { weeklySlots: 2, fitnessCostEnabled: true };
+    let state = createStarterClub(2026);
+    // Assign partial team (2 outfielders) to verify auto-padding up to 5 alongside default pair + solo!
+    state = movePlayerToTrainingZone(state, 'ms_cb_04', 'team', cfg).state;
+    state = movePlayerToTrainingZone(state, 'ms_mf_10', 'team', cfg).state;
+    // Lower a rested player to test recovery without double-recovery during settleWeekAndAdvance
+    state = {
+      ...state,
+      roster: state.roster.map((p) => (p.id === 'ms_fw_11' ? { ...p, preMatchFitness: 0.75 } : p)),
+    };
+
+    const mBefore = state.formationMastery[state.trainingPlan.teamFormation];
+    const exec1 = runDailyTrainingPlan(state, cfg);
+    expect(exec1.ok).toBe(true);
+    expect(exec1.alreadyExecuted).toBe(false);
+    expect(exec1.pairPreviewFrames.length).toBeGreaterThan(20);
+    expect(exec1.teamPreviewFrames.length).toBeGreaterThan(20);
+    expect(exec1.soloPreviewFrames['ms_cm_08']?.length).toBeGreaterThan(10);
+    expect(exec1.state.trainingSettledWeek).toBe(1);
+    expect(exec1.state.lastTrainingReport).not.toBeNull();
+    expect(exec1.state.formationMastery[state.trainingPlan.teamFormation]).toBeGreaterThan(mBefore);
+
+    // Rested player recovered +0.12 exactly once (0.75 -> 0.87)
+    const fwAfterDaily = exec1.state.roster.find((p) => p.id === 'ms_fw_11')!;
+    expect(Math.abs(fwAfterDaily.preMatchFitness - 0.87)).toBeLessThan(1e-4);
+
+    // Assignments preserved intact (NOT wiped!)
+    expect(exec1.state.trainingPlan.assignments['ms_lw_07']).toBe('pair');
+    expect(exec1.state.trainingPlan.assignments['ms_st_09']).toBe('pair');
+    expect(exec1.state.trainingPlan.assignments['ms_cm_08']).toBe('solo');
+    expect(exec1.state.trainingPlan.assignments['ms_cb_04']).toBe('team');
+
+    // Second call on same week is idempotent (no double deductions or double mastery!)
+    const masteryAfter1 = exec1.state.formationMastery[state.trainingPlan.teamFormation];
+    const exec2 = runDailyTrainingPlan(exec1.state, cfg);
+    expect(exec2.alreadyExecuted).toBe(true);
+    expect(exec2.state.formationMastery[state.trainingPlan.teamFormation]).toBe(masteryAfter1);
+
+    // Force one active player (ms_cm_08) below fitness threshold to test Day 2 auto-rest
+    const beforeAdvance = {
+      ...exec1.state,
+      roster: exec1.state.roster.map((p) => (p.id === 'ms_cm_08' ? { ...p, preMatchFitness: 0.62 } : p)),
+    };
+    const settled = settleWeekAndAdvance(beforeAdvance, { userGF: 2, userGA: 1 }, cfg);
+    expect(settled.state.week).toBe(2);
+    expect(settled.state.trainingSettledWeek).toBeNull();
+    // Day 2 automatically inherits Day 1 assignments!
+    expect(settled.state.trainingPlan.inheritedFromWeek).toBe(1);
+    expect(settled.state.trainingPlan.assignments['ms_lw_07']).toBe('pair');
+    expect(settled.state.trainingPlan.assignments['ms_st_09']).toBe('pair');
+    expect(settled.state.trainingPlan.assignments['ms_cb_04']).toBe('team');
+    // ms_cm_08 was auto-rested with clear note
+    const cmName = exec1.state.roster.find((p) => p.id === 'ms_cm_08')!.name;
+    expect(settled.state.trainingPlan.assignments['ms_cm_08']).toBe('rest');
+    expect(settled.state.trainingPlan.autoRestedNotes.length).toBe(1);
+    expect(settled.state.trainingPlan.autoRestedNotes[0].includes(cmName)).toBe(true);
+    // Rested ms_fw_11 did NOT double-recover during settleWeekAndAdvance (stays 0.87!)
+    const fwAfterSettle = settled.state.roster.find((p) => p.id === 'ms_fw_11')!;
+    expect(Math.abs(fwAfterSettle.preMatchFitness - 0.87)).toBeLessThan(1e-4);
+
+    // Sign & sell reconcile cleanly
+    const targetSign = settled.state.market.listings[0];
+    const signed = signMarketPlayer(settled.state, targetSign.id);
+    expect(signed.ok).toBe(true);
+    expect(signed.state.trainingPlan.assignments[targetSign.id]).toBe('rest');
+    const sold = sellRosterPlayer(signed.state, targetSign.id);
+    expect(sold.ok).toBe(true);
+    expect(targetSign.id in sold.state.trainingPlan.assignments).toBe(false);
+
+    // Reconcile when fitnessCostEnabled = false keeps all zones without auto-rest notes
+    const recOff = reconcileTrainingPlanForNextWeek(
+      {
+        ...beforeAdvance,
+        trainingPlan: { ...beforeAdvance.trainingPlan, assignments: { ...beforeAdvance.trainingPlan.assignments } },
+      },
+      { weeklySlots: 2, fitnessCostEnabled: false },
+      { markInheritedFromWeek: 1 }
+    );
+    expect(recOff.trainingPlan.assignments['ms_cm_08']).toBe('solo');
+    expect(recOff.trainingPlan.autoRestedNotes.length).toBe(0);
+  });
+
+  test('Serialization preserves trainingPlan & safely migrates legacy saves lacking it', () => {
+    const state = createStarterClub(2026);
+    const exec = runDailyTrainingPlan(state, { weeklySlots: 2, fitnessCostEnabled: true });
+    const raw = serializeSeasonState(exec.state);
+    const restored = deserializeSeasonState(raw);
+    expect(restored.trainingPlan.assignments).toEqual(exec.state.trainingPlan.assignments);
+    expect(restored.trainingSettledWeek).toBe(1);
+    expect(restored.lastTrainingReport?.highlights.length).toBeGreaterThan(0);
+
+    // Legacy save lacking trainingPlan / lastTrainingReport / trainingSettledWeek / rename state
+    const legacyObj = JSON.parse(raw);
+    delete legacyObj.trainingPlan;
+    delete legacyObj.lastTrainingReport;
+    delete legacyObj.trainingSettledWeek;
+    delete legacyObj.clubMonogram;
+    delete legacyObj.clubRenamed;
+    delete legacyObj.renamePromptDismissed;
+    delete legacyObj.matchesCompleted;
+    delete legacyObj.defaultMentality;
+    const migrated = deserializeSeasonState(JSON.stringify(legacyObj));
+    expect(migrated.trainingPlan.assignments['ms_lw_07']).toBe('pair');
+    expect(migrated.trainingPlan.assignments['ms_st_09']).toBe('pair');
+    expect(migrated.trainingPlan.assignments['ms_cm_08']).toBe('solo');
+    expect(migrated.lastTrainingReport).toBeNull();
+    expect(migrated.trainingSettledWeek).toBeNull();
+    expect(migrated.clubMonogram.length).toBe(2);
+    expect(migrated.clubRenamed).toBe(false);
+    expect(migrated.renamePromptDismissed).toBe(false);
+    expect(migrated.matchesCompleted).toBe(0);
+    expect(migrated.defaultMentality).toBe('BALANCED');
+    expect(setDefaultMentality(migrated, 'ALL_OUT_ATTACK').defaultMentality).toBe('ALL_OUT_ATTACK');
+    expect(getRivalMentality('3-1')).toBe('PARK_THE_BUS');
+    expect(getRivalMentality('2-1-1')).toBe('ALL_OUT_ATTACK');
+    expect(getRivalMentality('1-2-1')).toBe('BALANCED');
+    expect(getRivalMentality('2-2')).toBe('BALANCED');
+  });
+
+  test('Club rename onboarding triggers at matches 1–2 and stops after rename or dismiss', () => {
+    let state = createStarterClub(2026);
+    expect(shouldPromptClubRename(state)).toBe(false); // 0 matches played
+
+    // After match 1 -> prompt ON
+    state = settleWeekAndAdvance(state, { userGF: 2, userGA: 1 }).state;
+    expect(state.matchesCompleted).toBe(1);
+    expect(shouldPromptClubRename(state)).toBe(true);
+
+    // Invalid names rejected
+    expect(renameUserClub(state, 'A').ok).toBe(false);
+    expect(renameUserClub(state, '这是一个超过十六个字符限制的超长俱乐部名称').ok).toBe(false);
+
+    // Branch 1: Rename stops prompt & updates clubName, clubMonogram, and standings row
+    const renamed = renameUserClub(state, '  星河竞技  ');
+    expect(renamed.ok).toBe(true);
+    expect(renamed.state.clubName).toBe('星河竞技');
+    expect(renamed.state.clubMonogram.length).toBe(2);
+    expect(renamed.state.clubRenamed).toBe(true);
+    expect(renamed.state.renamePromptDismissed).toBe(true);
+    expect(renamed.state.standings.find((s) => s.teamId === USER_CLUB_ID)?.name).toBe('星河竞技');
+    expect(shouldPromptClubRename(renamed.state)).toBe(false);
+
+    // Branch 2: Match 2 still prompts, Dismiss stops prompt
+    const afterM2 = settleWeekAndAdvance(state, { userGF: 1, userGA: 1 }).state;
+    expect(afterM2.matchesCompleted).toBe(2);
+    expect(shouldPromptClubRename(afterM2)).toBe(true);
+    const dismissed = dismissClubRenamePrompt(afterM2);
+    expect(dismissed.renamePromptDismissed).toBe(true);
+    expect(shouldPromptClubRename(dismissed)).toBe(false);
+
+    // Branch 3: After match 3 -> auto-stops prompting
+    const afterM3 = settleWeekAndAdvance(afterM2, { userGF: 0, userGA: 1 }).state;
+    expect(afterM3.matchesCompleted).toBe(3);
+    expect(shouldPromptClubRename(afterM3)).toBe(false);
   });
 });

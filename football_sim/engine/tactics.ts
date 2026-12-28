@@ -15,6 +15,7 @@ import type {
   ActiveShout,
   FormationId,
   MatchState,
+  MentalityId,
   PlayerRuntime,
   RoleId,
   ShoutId,
@@ -92,12 +93,56 @@ export const FORMATION_TEMPLATES: Record<FormationId, FormationTemplate> = {
   },
 };
 
+export interface MentalitySpec {
+  id: MentalityId;
+  labelZh: string;
+  shortDescZh: string;
+  offsetX: number;
+  shiftKxScale: number;
+  freeRadius: number;
+  tetherStrength: number;
+}
+
+export const MENTALITY_CONFIG: Record<MentalityId, MentalitySpec> = {
+  PARK_THE_BUS: {
+    id: 'PARK_THE_BUS',
+    labelZh: '铁桶防御',
+    shortDescZh: '全线回收禁区弧顶，3人保护防线，严守站位纪律',
+    offsetX: -4.0,
+    shiftKxScale: 0.50,
+    freeRadius: 4.0,
+    tetherStrength: 0.85,
+  },
+  BALANCED: {
+    id: 'BALANCED',
+    labelZh: '攻守兼备',
+    shortDescZh: '攻守转换均衡，兼顾阵型纪律与前场自由度',
+    offsetX: 0.0,
+    shiftKxScale: 1.0,
+    freeRadius: 5.8,
+    tetherStrength: 0.55,
+  },
+  ALL_OUT_ATTACK: {
+    id: 'ALL_OUT_ATTACK',
+    labelZh: '疯狗进攻',
+    shortDescZh: '全线压上高位围抢，释放进攻自由度',
+    offsetX: 4.5,
+    shiftKxScale: 1.15,
+    freeRadius: 7.2,
+    tetherStrength: 0.40,
+  },
+};
+
 export interface DerivedTactics {
   kPress: number;
   kCover: number;
   phaseOffsetX: number;
+  mentalityOffsetX: number;
+  shiftKxScale: number;
   shoutOffsetX: number;
   shoutWidthBoost: number;
+  freeRadius: number;
+  tetherStrength: number;
 }
 
 /**
@@ -107,14 +152,27 @@ export function deriveTactics(
   formation: FormationId,
   phase: TeamPhase,
   activeShout: ActiveShout | null,
-  currentTick: number
+  currentTick: number,
+  mentality: MentalityId = 'BALANCED'
 ): DerivedTactics {
   const tpl = FORMATION_TEMPLATES[formation];
+  const mSpec = MENTALITY_CONFIG[mentality];
   let kPress = tpl.defaultKPress;
   let kCover = tpl.defaultKCover;
-  const phaseOffsetX = phase === 'ATTACK' ? 2.5 : -2.5;
+  let phaseOffsetX = phase === 'ATTACK' ? 2.5 : -2.5;
+  const mentalityOffsetX = mSpec.offsetX;
   let shoutOffsetX = 0;
   let shoutWidthBoost = 0;
+
+  if (mentality === 'PARK_THE_BUS') {
+    kPress = 1;
+    kCover = 3;
+    phaseOffsetX = phase === 'ATTACK' ? -1.5 : -3.5;
+  } else if (mentality === 'ALL_OUT_ATTACK') {
+    kPress = Math.min(3, kPress + 1);
+    kCover = 1;
+    phaseOffsetX = phase === 'ATTACK' ? 3.0 : 0.0;
+  }
 
   if (activeShout && currentTick < activeShout.expiresAtTick) {
     if (activeShout.id === 'HIGH_PRESS') {
@@ -129,7 +187,212 @@ export function deriveTactics(
     }
   }
 
-  return { kPress, kCover, phaseOffsetX, shoutOffsetX, shoutWidthBoost };
+  return {
+    kPress,
+    kCover,
+    phaseOffsetX,
+    mentalityOffsetX,
+    shiftKxScale: mSpec.shiftKxScale,
+    shoutOffsetX,
+    shoutWidthBoost,
+    freeRadius: mSpec.freeRadius,
+    tetherStrength: mSpec.tetherStrength,
+  };
+}
+
+/**
+ * Instant mid-match tactical mentality switcher with event logging.
+ */
+export function setTeamMentality(state: MatchState, team: TeamId, mentality: MentalityId): boolean {
+  const ts = team === 'HOME' ? state.home : state.away;
+  if (ts.mentality === mentality) return false;
+  ts.mentality = mentality;
+  updateTacticsForMatch(state, true);
+  state.events.push({
+    tick: state.tick,
+    activeTick: state.activeTick,
+    type: 'TACTIC',
+    team,
+    detail: `MENTALITY:${mentality}`,
+  });
+  return true;
+}
+
+/**
+ * Instant mid-match formation switcher with role reassignment & event logging.
+ */
+export function setTeamFormation(state: MatchState, team: TeamId, formation: FormationId): boolean {
+  const ts = team === 'HOME' ? state.home : state.away;
+  if (ts.formation === formation) return false;
+  ts.formation = formation;
+  const tpl = FORMATION_TEMPLATES[formation];
+  let outIdx = 1;
+  for (let i = 0; i < state.players.length; i++) {
+    const p = state.players[i];
+    if (p.team !== team) continue;
+    if (p.phys.isGk) {
+      p.role = 'GK';
+    } else {
+      p.role = tpl.roles[outIdx] ?? tpl.roles[tpl.roles.length - 1];
+      outIdx++;
+      // Release positional holds so players transition immediately to the new formation
+      if (p.commitment && (
+        p.commitment.action.type === 'HoldAnchor' ||
+        p.commitment.action.type === 'RecoverAnchor' ||
+        p.commitment.action.type === 'CoverDepth'
+      )) {
+        p.commitment = null;
+      }
+    }
+  }
+  updateTacticsForMatch(state, true);
+  state.events.push({
+    tick: state.tick,
+    activeTick: state.activeTick,
+    type: 'TACTIC',
+    team,
+    detail: `FORMATION:${formation}`,
+  });
+  return true;
+}
+
+export const ANTI_BEEHIVE_SPACING_M = 3.2;
+
+/**
+ * Unified Neural-Network-Compatible Formation-Keeping Harness (applied identically across all 4 brain species):
+ * 1. Soft Elastic Anchor Tether (off-ball, non-carrier, non-primary-presser): zero inside freeRadius, smooth quadratic return beyond.
+ * 2. Anti-Beehive Teammate Spacing: gentle anchor-biased lateral separation when off-ball teammates are < 3.2m apart.
+ * 3. Unified Cover Leash: smoothly enforces getCoverMaxLocalX for isCoverOwner while defending.
+ */
+export function applyFormationKeepingHarness(
+  state: MatchState,
+  player: PlayerRuntime,
+  desVx: number,
+  desVy: number,
+  isOwner: boolean
+): [number, number] {
+  // GK, ball carrier, and forced Receive/ChaseLoose runners remain 100% exempt
+  if (player.phys.isGk || isOwner || player.forcedAction !== 'NONE') {
+    return [desVx, desVy];
+  }
+
+  const ts = player.team === 'HOME' ? state.home : state.away;
+  const maxSpeed = player.phys.baseSpeed;
+  let vx = desVx;
+  let vy = desVy;
+
+  // 1) Soft Elastic Anchor Tether (non-primary-presser only)
+  if (!player.isPrimaryPresser) {
+    const adx = player.anchorX - player.x;
+    const ady = player.anchorY - player.y;
+    const distAnc = Math.hypot(adx, ady);
+    const freeR = ts.freeRadius;
+    const [plx] = toTeamLocal(player.team, player.x, player.y);
+    const [ancLx] = toTeamLocal(player.team, player.anchorX, player.anchorY);
+    const teamAttacking = state.possession.controllingTeam === player.team;
+
+    // Never yank attacking box-crashers backward when making forward runs into the attacking third
+    let effTether = ts.tetherStrength;
+    if (teamAttacking && plx > ancLx && plx > 2.0 && ts.mentality !== 'PARK_THE_BUS') {
+      effTether *= 0.30;
+    }
+
+    if (distAnc > freeR && distAnc > 1e-4) {
+      const excess = (distAnc - freeR) / 4.8;
+      const blend = clamp(effTether * excess * excess, 0, 0.88);
+      const curSpeed = Math.hypot(vx, vy);
+      const retSpeed = Math.min(maxSpeed * 0.92, Math.max(curSpeed, maxSpeed * 0.68));
+      const retVx = (adx / distAnc) * retSpeed;
+      const retVy = (ady / distAnc) * retSpeed;
+      vx = (1 - blend) * vx + blend * retVx;
+      vy = (1 - blend) * vy + blend * retVy;
+    }
+
+    // Mentality directional line discipline (applies smoothly across all 4 AI species):
+    // - ALL_OUT_ATTACK pushes lagging off-ball teammates up toward their high anchor line
+    // - PARK_THE_BUS holds off-ball teammates deep in their compact low block
+    const dirSign = player.team === 'HOME' ? 1 : -1;
+    if (ts.mentality === 'ALL_OUT_ATTACK' && plx < ancLx - 1.2) {
+      const lag = clamp((ancLx - plx - 1.2) / 4.2, 0, 1);
+      const pushSpeed = maxSpeed * (0.45 + 0.45 * lag);
+      const curLocalVx = vx * dirSign;
+      const newLocalVx = Math.max(curLocalVx, curLocalVx * (1 - 0.65 * lag) + pushSpeed * (0.65 * lag));
+      vx = newLocalVx * dirSign;
+    } else if (ts.mentality === 'PARK_THE_BUS' && plx > ancLx + 1.0) {
+      const drift = clamp((plx - ancLx - 1.0) / 3.2, 0, 1);
+      const retreatSpeed = -maxSpeed * (0.55 + 0.40 * drift);
+      const curLocalVx = vx * dirSign;
+      const newLocalVx = Math.min(curLocalVx, curLocalVx * (1 - 0.85 * drift) + retreatSpeed * (0.85 * drift));
+      vx = newLocalVx * dirSign;
+    }
+  }
+
+  // 2) Anti-Beehive Teammate Spacing (< 3.2m between off-ball, non-carrier outfield teammates)
+  let sepX = 0;
+  let sepY = 0;
+  const ownerId = state.possession.ownerId;
+  for (let i = 0; i < state.players.length; i++) {
+    const mate = state.players[i];
+    if (mate.slotIndex === player.slotIndex) continue;
+    if (mate.team !== player.team || mate.phys.isGk) continue;
+    if (mate.player.id === ownerId) continue;
+
+    const dx = player.x - mate.x;
+    const dy = player.y - mate.y;
+    const d = Math.hypot(dx, dy);
+    if (d < ANTI_BEEHIVE_SPACING_M) {
+      const pen = (ANTI_BEEHIVE_SPACING_M - d) / ANTI_BEEHIVE_SPACING_M;
+      let ux = d > 1e-4 ? dx / d : (player.slotIndex < mate.slotIndex ? 0 : 0);
+      let uy = d > 1e-4 ? dy / d : (player.slotIndex < mate.slotIndex ? -1 : 1);
+      // Gently bias separation toward player's own tactical anchor lane
+      const adx = player.anchorX - player.x;
+      const ady = player.anchorY - player.y;
+      const ad = Math.hypot(adx, ady);
+      if (ad > 0.25) {
+        ux = ux * 0.72 + (adx / ad) * 0.28;
+        uy = uy * 0.72 + (ady / ad) * 0.28;
+        const un = Math.hypot(ux, uy) || 1;
+        ux /= un;
+        uy /= un;
+      }
+      const weight = pen * maxSpeed * 0.62;
+      sepX += ux * weight;
+      sepY += uy * weight;
+    }
+  }
+  if (sepX !== 0 || sepY !== 0) {
+    vx += sepX;
+    vy += sepY;
+  }
+
+  // 3) Unified Cover Leash (defending cover owners across ALL brain species)
+  if (player.isCoverOwner && state.possession.controllingTeam !== player.team) {
+    const [plx] = toTeamLocal(player.team, player.x, player.y);
+    const [blx] = toTeamLocal(player.team, state.ball.x, state.ball.y);
+    const maxLx = getCoverMaxLocalX(player, blx);
+    const dirSign = player.team === 'HOME' ? 1 : -1;
+    let vlx = vx * dirSign;
+
+    if (plx > maxLx) {
+      const over = plx - maxLx;
+      const pullBack = clamp(over * 2.2, 0.9, maxSpeed * 0.92);
+      if (vlx > -pullBack) vlx = -pullBack;
+      vx = vlx * dirSign;
+    } else if (plx > maxLx - 0.8 && vlx > 0) {
+      const damp = clamp((maxLx - plx) / 0.8, 0, 1);
+      vx = (vlx * damp) * dirSign;
+    }
+  }
+
+  // Clamp final desired velocity cleanly inside player's physical speed cap
+  const spd = Math.hypot(vx, vy);
+  if (spd > maxSpeed && spd > 1e-5) {
+    const scale = maxSpeed / spd;
+    vx *= scale;
+    vy *= scale;
+  }
+
+  return [vx, vy];
 }
 
 export function activateShout(state: MatchState, team: TeamId, shoutId: ShoutId): boolean {
@@ -231,7 +494,9 @@ function updateTeamTactics(state: MatchState, ts: TeamRuntimeState, forceImmedia
     ts.pendingPhase = null;
   }
 
-  const eff = deriveTactics(ts.formation, ts.phase, ts.activeShout, state.tick);
+  const eff = deriveTactics(ts.formation, ts.phase, ts.activeShout, state.tick, ts.mentality);
+  ts.freeRadius = eff.freeRadius;
+  ts.tetherStrength = eff.tetherStrength;
   const tpl = FORMATION_TEMPLATES[ts.formation];
 
   const teamPlayers = state.players.filter((p) => p.team === team);
@@ -256,7 +521,7 @@ function updateTeamTactics(state: MatchState, ts: TeamRuntimeState, forceImmedia
     const p = outfield[i];
     const spec = tpl.outfieldAnchors[i] ?? tpl.outfieldAnchors[0];
     const ySign = spec.y > 0.5 ? 1 : spec.y < -0.5 ? -1 : 0;
-    const rawLx = spec.x + tpl.shiftKx * ballLx + eff.phaseOffsetX + eff.shoutOffsetX + ts.anchorDriftX;
+    const rawLx = spec.x + tpl.shiftKx * eff.shiftKxScale * ballLx + eff.phaseOffsetX + eff.mentalityOffsetX + eff.shoutOffsetX + ts.anchorDriftX;
     const rawLy = spec.y + tpl.shiftKy * ballLy + ySign * eff.shoutWidthBoost + ts.anchorDriftY;
     const clampedLx = clamp(rawLx, -17.0, 17.0);
     const clampedLy = clamp(rawLy, -10.5, 10.5);

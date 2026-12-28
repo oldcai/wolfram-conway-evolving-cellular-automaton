@@ -31,13 +31,33 @@ import {
 import {
   ClubRng,
   type ClubSeasonState,
+  type DailyTrainingPlan,
+  type DailyTrainingReport,
+  type DailyTrainingZoneItem,
   GK_STAT_KEYS,
   OUTFIELD_STAT_KEYS,
+  type SoloPlayerFocus,
+  type TrainingZoneId,
   applyGrowthStat,
   canApplyGrowth,
+  createDefaultTrainingPlan,
   generatePlayer,
   getAvailableGrowthHeadroom,
 } from './generator';
+
+export type { DailyTrainingPlan, DailyTrainingReport, DailyTrainingZoneItem, SoloPlayerFocus, TrainingZoneId };
+
+export const ZONE_CAPS: Readonly<Record<Exclude<TrainingZoneId, 'rest'>, number>> = {
+  solo: 2,
+  pair: 2,
+  team: 5,
+};
+
+function zoneToVenue(zone: Exclude<TrainingZoneId, 'rest'>): TrainingVenueId {
+  if (zone === 'solo') return 'solo_drill';
+  if (zone === 'pair') return 'pair_chemistry';
+  return 'team_scrimmage';
+}
 
 export type TrainingVenueId = 'solo_drill' | 'pair_chemistry' | 'team_scrimmage';
 export type SoloFocusMode = 'stat' | 'style';
@@ -486,10 +506,40 @@ export function countAssistedGoalsBetween(
   return count;
 }
 
+function cloneTrainingPlan(plan: DailyTrainingPlan): DailyTrainingPlan {
+  const soloFocus: Record<PlayerId, SoloPlayerFocus> = {};
+  for (const [k, v] of Object.entries(plan.soloFocus)) {
+    soloFocus[k] = { ...v };
+  }
+  return {
+    assignments: { ...plan.assignments },
+    soloFocus,
+    pairNudgeTeamwork: plan.pairNudgeTeamwork,
+    teamFormation: plan.teamFormation,
+    inheritedFromWeek: plan.inheritedFromWeek,
+    autoRestedNotes: [...plan.autoRestedNotes],
+  };
+}
+
 function cloneState(state: ClubSeasonState): ClubSeasonState {
   return {
     ...state,
     settledWeeks: [...state.settledWeeks],
+    trainingPlan: state.trainingPlan
+      ? cloneTrainingPlan(state.trainingPlan)
+      : createDefaultTrainingPlan(state.roster, state.activeTactics.formation, null),
+    lastTrainingReport: state.lastTrainingReport
+      ? {
+          ...state.lastTrainingReport,
+          items: state.lastTrainingReport.items.map((item) => ({
+            ...item,
+            playerIds: [...item.playerIds],
+            detail: item.detail ? { ...item.detail } : undefined,
+          })),
+          highlights: [...state.lastTrainingReport.highlights],
+        }
+      : null,
+    trainingSettledWeek: state.trainingSettledWeek ?? null,
     roster: state.roster.map((p) =>
       p.position === 'GK'
         ? { ...p, stats: { ...p.stats }, potentialCap: { ...p.potentialCap } }
@@ -800,4 +850,677 @@ export function runTrainingSession(
     events: sim.events,
     summary,
   };
+}
+
+// =============================================================================
+// Persistent Spatial Drag-and-Drop Daily Training Plan API
+// =============================================================================
+
+/**
+ * Returns all roster players currently assigned to a training zone in canonical roster order.
+ */
+export function getPlayersInTrainingZone(
+  state: ClubSeasonState,
+  zone: TrainingZoneId
+): Player[] {
+  const assignments = state.trainingPlan?.assignments ?? {};
+  return state.roster.filter((p) => (assignments[p.id] ?? 'rest') === zone);
+}
+
+export interface MoveZoneResult {
+  ok: boolean;
+  reason?: string;
+  state: ClubSeasonState;
+  evictedPlayerId?: PlayerId;
+}
+
+/**
+ * Moves a roster player into exactly one training zone ('rest' | 'solo' | 'pair' | 'team').
+ * - Rejects GK into 'pair'
+ * - Enforces fitness floor when config.fitnessCostEnabled is true
+ * - Gracefully evicts the oldest occupant to 'rest' when target zone is at capacity
+ *   (or evicts existing GK when moving a second GK into 'team')
+ * - Clears inheritedFromWeek marker once the manager modifies the plan
+ */
+export function movePlayerToTrainingZone(
+  state: ClubSeasonState,
+  playerId: PlayerId,
+  targetZone: TrainingZoneId,
+  config: TrainingConfig = DEFAULT_TRAINING_CONFIG
+): MoveZoneResult {
+  const player = state.roster.find((p) => p.id === playerId);
+  if (!player) {
+    return { ok: false, reason: `找不到球员: ${playerId}`, state };
+  }
+
+  const currentZone: TrainingZoneId = state.trainingPlan.assignments[playerId] ?? 'rest';
+  if (currentZone === targetZone) {
+    return { ok: true, state };
+  }
+
+  if (targetZone === 'pair' && player.position === 'GK') {
+    return { ok: false, reason: '双人配合场仅限外场球员', state };
+  }
+
+  if (targetZone !== 'rest' && config.fitnessCostEnabled) {
+    const cost = VENUE_FITNESS_COST[zoneToVenue(targetZone)];
+    if (player.preMatchFitness - cost < MIN_FITNESS_FLOOR - 1e-9) {
+      return {
+        ok: false,
+        reason: `${player.name} 赛前状态过低 (${Math.round(player.preMatchFitness * 100)}%)，今日需要轮休恢复`,
+        state,
+      };
+    }
+  }
+
+  const next = cloneState(state);
+  // Ensure every roster player has an explicit assignment entry
+  for (const p of next.roster) {
+    if (!next.trainingPlan.assignments[p.id]) {
+      next.trainingPlan.assignments[p.id] = 'rest';
+    }
+  }
+
+  let evictedPlayerId: PlayerId | undefined;
+  if (targetZone !== 'rest') {
+    const cap = ZONE_CAPS[targetZone];
+    const occupants = next.roster.filter(
+      (p) => p.id !== playerId && next.trainingPlan.assignments[p.id] === targetZone
+    );
+
+    if (targetZone === 'team' && player.position === 'GK') {
+      const existingGk = occupants.find((p) => p.position === 'GK');
+      if (existingGk) {
+        next.trainingPlan.assignments[existingGk.id] = 'rest';
+        evictedPlayerId = existingGk.id;
+      }
+    }
+
+    const remainingOccupants = next.roster.filter(
+      (p) => p.id !== playerId && next.trainingPlan.assignments[p.id] === targetZone
+    );
+    if (remainingOccupants.length >= cap) {
+      // In 'team', when moving an outfielder into a full 5-man group, prefer evicting an outfielder over the GK
+      const victim =
+        targetZone === 'team' && player.position === 'OUTFIELD'
+          ? remainingOccupants.find((p) => p.position === 'OUTFIELD') ?? remainingOccupants[0]
+          : remainingOccupants[0];
+      if (victim) {
+        next.trainingPlan.assignments[victim.id] = 'rest';
+        evictedPlayerId = victim.id;
+      }
+    }
+  }
+
+  next.trainingPlan.assignments[playerId] = targetZone;
+  if (targetZone === 'solo' && !next.trainingPlan.soloFocus[playerId]) {
+    const defaults = pickDefaultSoloStats(player);
+    next.trainingPlan.soloFocus[playerId] = {
+      mode: 'stat',
+      targetStat: defaults[0] ?? (player.position === 'GK' ? GK_STAT_KEYS[0] : OUTFIELD_STAT_KEYS[0]),
+    };
+  }
+  next.trainingPlan.inheritedFromWeek = null;
+
+  return { ok: true, state: next, evictedPlayerId };
+}
+
+/**
+ * Convenience helper moving the active starting 5 (from activeTactics) into the 'team' zone.
+ * Moves any non-starter previously in 'team' back to 'rest'.
+ */
+export function assignStartersToTeamZone(
+  state: ClubSeasonState,
+  config: TrainingConfig = DEFAULT_TRAINING_CONFIG
+): { ok: boolean; reason?: string; state: ClubSeasonState; skippedLowFitness: PlayerId[] } {
+  const next = cloneState(state);
+  const lineupMap = next.activeTactics.lineup as Record<string, PlayerId>;
+  const starterIds = new Set<PlayerId>();
+  for (const pid of Object.values(lineupMap)) {
+    if (next.roster.some((p) => p.id === pid)) starterIds.add(pid);
+  }
+
+  // Clear previous 'team' occupants back to 'rest'
+  for (const p of next.roster) {
+    if (!next.trainingPlan.assignments[p.id] || next.trainingPlan.assignments[p.id] === 'team') {
+      next.trainingPlan.assignments[p.id] = 'rest';
+    }
+  }
+
+  const skippedLowFitness: PlayerId[] = [];
+  const teamCost = VENUE_FITNESS_COST.team_scrimmage;
+  for (const sid of starterIds) {
+    const pl = next.roster.find((p) => p.id === sid);
+    if (!pl) continue;
+    if (config.fitnessCostEnabled && pl.preMatchFitness - teamCost < MIN_FITNESS_FLOOR - 1e-9) {
+      next.trainingPlan.assignments[sid] = 'rest';
+      skippedLowFitness.push(sid);
+    } else {
+      next.trainingPlan.assignments[sid] = 'team';
+    }
+  }
+  next.trainingPlan.teamFormation = next.activeTactics.formation;
+  next.trainingPlan.inheritedFromWeek = null;
+
+  return {
+    ok: true,
+    state: next,
+    skippedLowFitness,
+    reason: skippedLowFitness.length > 0 ? '部分首发因体能低于 68% 已自动留置轮休' : undefined,
+  };
+}
+
+/**
+ * Updates the solo drill focus (stat or style axis) for a player cleanly.
+ */
+export function setSoloPlayerFocus(
+  state: ClubSeasonState,
+  playerId: PlayerId,
+  focus: SoloPlayerFocus
+): { ok: boolean; reason?: string; state: ClubSeasonState } {
+  const player = state.roster.find((p) => p.id === playerId);
+  if (!player) {
+    return { ok: false, reason: `找不到球员: ${playerId}`, state };
+  }
+  if (focus.mode === 'style' && player.position === 'GK') {
+    return { ok: false, reason: '门将不支持外场球风倾向微调', state };
+  }
+  const next = cloneState(state);
+  next.trainingPlan.soloFocus[playerId] = { ...focus };
+  next.trainingPlan.inheritedFromWeek = null;
+  return { ok: true, state: next };
+}
+
+/**
+ * Toggles optional teamwork nudge consent for the pair chemistry zone.
+ */
+export function setPairNudgeTeamwork(state: ClubSeasonState, enabled: boolean): ClubSeasonState {
+  const next = cloneState(state);
+  next.trainingPlan.pairNudgeTeamwork = enabled;
+  next.trainingPlan.inheritedFromWeek = null;
+  return next;
+}
+
+/**
+ * Changes the formation practiced in the 5v5 team scrimmage zone.
+ */
+export function setTeamTrainingFormation(state: ClubSeasonState, formation: FormationId): ClubSeasonState {
+  const next = cloneState(state);
+  next.trainingPlan.teamFormation = formation;
+  next.trainingPlan.inheritedFromWeek = null;
+  return next;
+}
+
+export interface DailyTrainingExecutionResult {
+  ok: boolean;
+  alreadyExecuted: boolean;
+  state: ClubSeasonState;
+  report: DailyTrainingReport;
+  pairPreviewFrames: MatchFrame[];
+  teamPreviewFrames: MatchFrame[];
+  soloPreviewFrames: Record<PlayerId, MatchFrame[]>;
+}
+
+/**
+ * Executes ALL populated zones in the persistent DailyTrainingPlan atomically in one click.
+ * - Idempotent per (season, week) via trainingSettledWeek guard
+ * - Does NOT wipe trainingPlan.assignments so Day 2+ inherits automatically
+ * - Auto-pads 'team' zone up to 5 players with sparring teammates when 2..4 players assigned
+ * - Recovers +WEEKLY_REST_RECOVERY fitness for 'rest' players when fitnessCostEnabled = true
+ */
+export function runDailyTrainingPlan(
+  state: ClubSeasonState,
+  config: TrainingConfig = DEFAULT_TRAINING_CONFIG,
+  brainOverrides: BrainRegistryOverrides = {}
+): DailyTrainingExecutionResult {
+  if (
+    state.trainingSettledWeek === state.week &&
+    state.lastTrainingReport &&
+    state.lastTrainingReport.season === state.season
+  ) {
+    return {
+      ok: true,
+      alreadyExecuted: true,
+      state,
+      report: state.lastTrainingReport,
+      pairPreviewFrames: [],
+      teamPreviewFrames: [],
+      soloPreviewFrames: {},
+    };
+  }
+
+  const next = cloneState(state);
+  const plan = next.trainingPlan;
+  const items: DailyTrainingZoneItem[] = [];
+  const highlights: string[] = [];
+  let pairPreviewFrames: MatchFrame[] = [];
+  let teamPreviewFrames: MatchFrame[] = [];
+  const soloPreviewFrames: Record<PlayerId, MatchFrame[]> = {};
+
+  const activeParticipantIds = new Set<PlayerId>();
+  const baseSeed = (next.seed ^ (next.season * 1999) ^ (next.week * 131)) | 0;
+
+  const findRosterPlayer = (id: PlayerId) => next.roster.find((p) => p.id === id);
+  const updateFitness = (id: PlayerId, cost: number) => {
+    if (!config.fitnessCostEnabled || cost <= 0) return;
+    const idx = next.roster.findIndex((p) => p.id === id);
+    if (idx >= 0) {
+      next.roster[idx] = {
+        ...next.roster[idx],
+        preMatchFitness: Math.max(MIN_FITNESS_FLOOR, +(next.roster[idx].preMatchFitness - cost).toFixed(4)),
+      };
+    }
+  };
+
+  // Ensure every roster player has a zone entry
+  for (const p of next.roster) {
+    if (!plan.assignments[p.id]) plan.assignments[p.id] = 'rest';
+  }
+
+  // 1) PAIR zone (2v2 + GK)
+  const pairPlayers = next.roster.filter((p) => plan.assignments[p.id] === 'pair' && p.position === 'OUTFIELD');
+  if (pairPlayers.length === 2) {
+    const [pA, pB] = pairPlayers;
+    const fitnessCost = config.fitnessCostEnabled ? VENUE_FITNESS_COST.pair_chemistry : 0;
+    const canAffordFitness =
+      !config.fitnessCostEnabled ||
+      (pA.preMatchFitness - fitnessCost >= MIN_FITNESS_FLOOR - 1e-9 &&
+        pB.preMatchFitness - fitnessCost >= MIN_FITNESS_FLOOR - 1e-9);
+
+    if (!canAffordFitness) {
+      items.push({
+        zone: 'pair',
+        playerIds: [pA.id, pB.id],
+        summary: `双人配合场 skipped：${pA.name}/${pB.name} 体能不足`,
+        fitnessCostApplied: 0,
+        detail: { skippedReason: '体能低于训练下限，未扣体力' },
+      });
+    } else {
+      const sim = executeDrillScenario(
+        next,
+        {
+          venue: 'pair_chemistry',
+          playerAId: pA.id,
+          playerBId: pB.id,
+          nudgeTeamwork: plan.pairNudgeTeamwork,
+        },
+        brainOverrides,
+        true
+      );
+      pairPreviewFrames = sim.frames;
+
+      const pk = pairChemKey(pA.id, pB.id);
+      const before = getPairChem(next.pairChemistry, pA.id, pB.id);
+      const delta = Math.min(PAIR_CHEM_MAX_SESSION_GAIN, sim.assistedGoals * PAIR_CHEM_PER_ASSISTED_GOAL);
+      const after = clamp(+(before + delta).toFixed(4), 0, 1);
+      next.pairChemistry[pk] = after;
+      const levelAfter = getPairChemistryLevel(after);
+
+      const teamworkNudges: Array<{ playerId: PlayerId; from: number; to: number }> = [];
+      if (plan.pairNudgeTeamwork && sim.assistedGoals > 0) {
+        for (const pid of [pA.id, pB.id]) {
+          const idx = next.roster.findIndex((p) => p.id === pid);
+          const pl = next.roster[idx];
+          if (pl && pl.position === 'OUTFIELD' && pl.style.teamwork < 0) {
+            const from = pl.style.teamwork;
+            const to = Math.min(0.0, +(from + PAIR_CHEM_TEAMWORK_NUDGE).toFixed(3));
+            next.roster[idx] = { ...pl, style: { ...pl.style, teamwork: to } };
+            teamworkNudges.push({ playerId: pid, from, to });
+          }
+        }
+      }
+
+      updateFitness(pA.id, fitnessCost);
+      updateFitness(pB.id, fitnessCost);
+      activeParticipantIds.add(pA.id);
+      activeParticipantIds.add(pB.id);
+
+      const chemStr = delta > 0 ? `默契 +${delta.toFixed(2)}（Lv.${levelAfter}）` : `无助攻进球（默契 Lv.${levelAfter}）`;
+      const summary = `${pA.name} × ${pB.name}：${sim.assistedGoals} 次助攻进球，${chemStr}`;
+      highlights.push(`双人配合 · ${summary}`);
+      items.push({
+        zone: 'pair',
+        playerIds: [pA.id, pB.id],
+        summary,
+        fitnessCostApplied: fitnessCost,
+        detail: {
+          pairKey: pk,
+          assistedGoals: sim.assistedGoals,
+          chemistryBefore: before,
+          chemistryAfter: after,
+          chemistryDelta: +(after - before).toFixed(4),
+          chemistryLevelAfter: levelAfter,
+          teamworkNudges: teamworkNudges.length > 0 ? teamworkNudges : undefined,
+        },
+      });
+    }
+  } else if (pairPlayers.length === 1) {
+    items.push({
+      zone: 'pair',
+      playerIds: [pairPlayers[0].id],
+      summary: `双人配合场等待搭档（仅 ${pairPlayers[0].name}）`,
+      fitnessCostApplied: 0,
+      detail: { skippedReason: '需要 2 名外场球员才可开练' },
+    });
+  }
+
+  // 2) SOLO zone (up to 2 players)
+  const soloPlayers = next.roster.filter((p) => plan.assignments[p.id] === 'solo').slice(0, ZONE_CAPS.solo);
+  for (const sp of soloPlayers) {
+    const focus = plan.soloFocus[sp.id] ?? { mode: 'stat' };
+    const fitnessCost = config.fitnessCostEnabled ? VENUE_FITNESS_COST.solo_drill : 0;
+    if (config.fitnessCostEnabled && sp.preMatchFitness - fitnessCost < MIN_FITNESS_FLOOR - 1e-9) {
+      items.push({
+        zone: 'solo',
+        playerIds: [sp.id],
+        summary: `${sp.name} 个人专项 skipped（体能不足）`,
+        fitnessCostApplied: 0,
+        detail: { skippedReason: '体能低于训练下限，未扣体力' },
+      });
+      continue;
+    }
+
+    const soloSeed = (baseSeed ^ 0x5101 ^ sp.id.length * 97) | 0;
+    const sc = buildSoloDrillScenario(sp, soloSeed, true);
+    const simResult = runScenario(sc, soloSeed, brainOverrides, false);
+    soloPreviewFrames[sp.id] = simResult.frames;
+
+    const idx = next.roster.findIndex((p) => p.id === sp.id);
+    let updated = next.roster[idx];
+
+    if (focus.mode === 'style' && updated.position === 'OUTFIELD' && focus.styleAxis && focus.styleDirection) {
+      const axis = focus.styleAxis;
+      const from = updated.style[axis];
+      const to = clamp(+(from + focus.styleDirection * SOLO_STYLE_NUDGE).toFixed(3), -1, 1);
+      updated = { ...updated, style: { ...updated.style, [axis]: to } };
+      next.roster[idx] = updated;
+      updateFitness(sp.id, fitnessCost);
+      activeParticipantIds.add(sp.id);
+
+      const summary = `${sp.name} 球风 ${axis} ${from.toFixed(2)} → ${to.toFixed(2)}`;
+      highlights.push(`个人专项 · ${summary}`);
+      items.push({
+        zone: 'solo',
+        playerIds: [sp.id],
+        summary,
+        fitnessCostApplied: fitnessCost,
+        detail: { styleDelta: { axis, from, to } },
+      });
+    } else {
+      const achieved =
+        updated.position === 'GK'
+          ? simResult.diagnostics.saves > 0 || simResult.awayScore === 0
+          : simResult.homeScore > 0;
+      const totalBudget = SOLO_STAT_BASE_GAIN + (achieved ? SOLO_STAT_BONUS_GAIN : 0);
+      const targetKeys = focus.targetStat && canApplyGrowth(updated, focus.targetStat, 1)
+        ? [focus.targetStat]
+        : pickDefaultSoloStats(updated);
+      const statDeltas: Record<string, number> = {};
+      let remaining = totalBudget;
+
+      for (let i = 0; i < targetKeys.length && remaining > 0; i++) {
+        const key = targetKeys[i];
+        const share = i === targetKeys.length - 1 ? remaining : Math.ceil(remaining / (targetKeys.length - i));
+        const res = applyGrowthStat(updated, key, share);
+        if (res.applied > 0) {
+          updated = res.player;
+          statDeltas[key] = (statDeltas[key] ?? 0) + res.applied;
+          remaining -= res.applied;
+        }
+      }
+      if (remaining > 0) {
+        const fallbackKeys = pickDefaultSoloStats(updated);
+        for (const key of fallbackKeys) {
+          if (remaining <= 0) break;
+          const res = applyGrowthStat(updated, key, remaining);
+          if (res.applied > 0) {
+            updated = res.player;
+            statDeltas[key] = (statDeltas[key] ?? 0) + res.applied;
+            remaining -= res.applied;
+          }
+        }
+      }
+
+      next.roster[idx] = updated;
+      updateFitness(sp.id, fitnessCost);
+      activeParticipantIds.add(sp.id);
+
+      const deltaParts = Object.entries(statDeltas).map(([k, v]) => `${k} +${v}`);
+      const summary = deltaParts.length > 0
+        ? `${sp.name} ${deltaParts.join('、')}${achieved ? '（达标奖励）' : ''}`
+        : `${sp.name} 已达成长/偏科上限（维持状态）`;
+      highlights.push(`个人专项 · ${summary}`);
+      items.push({
+        zone: 'solo',
+        playerIds: [sp.id],
+        summary,
+        fitnessCostApplied: fitnessCost,
+        detail: { statDeltas, objectiveAchieved: achieved },
+      });
+    }
+  }
+
+  // 3) TEAM zone (>= 2 players; auto-pad with sparring teammates up to 5 if < 5)
+  const teamAssigned = next.roster.filter((p) => plan.assignments[p.id] === 'team').slice(0, ZONE_CAPS.team);
+  if (teamAssigned.length >= 2) {
+    const fitnessCost = config.fitnessCostEnabled ? VENUE_FITNESS_COST.team_scrimmage : 0;
+    const eligibleTeam = config.fitnessCostEnabled
+      ? teamAssigned.filter((p) => p.preMatchFitness - fitnessCost >= MIN_FITNESS_FLOOR - 1e-9)
+      : teamAssigned;
+
+    if (eligibleTeam.length < 2) {
+      items.push({
+        zone: 'team',
+        playerIds: teamAssigned.map((p) => p.id),
+        summary: `全队合练场 skipped：可用体能球员不足 2 人`,
+        fitnessCostApplied: 0,
+        detail: { skippedReason: '体能低于训练下限，未扣体力' },
+      });
+    } else {
+      const lineupPlayers: Player[] = [...eligibleTeam];
+      let padSeq = 1;
+      if (!lineupPlayers.some((p) => p.position === 'GK')) {
+        lineupPlayers.unshift(makeDummySparringPlayer(`scrim_pad_gk_${padSeq++}`, 'GK', 1, baseSeed + 801));
+      }
+      while (lineupPlayers.length < 5) {
+        lineupPlayers.push(makeDummySparringPlayer(`scrim_pad_of_${padSeq++}`, 'OUTFIELD', 1, baseSeed + 810 + padSeq));
+      }
+      const final5 = [
+        lineupPlayers.find((p) => p.position === 'GK')!,
+        ...lineupPlayers.filter((p) => p.position === 'OUTFIELD').slice(0, 4),
+      ];
+      const formation = plan.teamFormation;
+      const before = next.formationMastery[formation] ?? 0;
+      const teamSeed = (baseSeed ^ 0x5505) | 0;
+      const sc = buildTeamScrimmageScenario(final5, formation, next.pairChemistry, before, teamSeed, true);
+      const simResult = runScenario(sc, teamSeed, brainOverrides, false);
+      teamPreviewFrames = simResult.frames;
+
+      const delta = TEAM_SCRIMMAGE_MASTERY_RATE * (1 - before);
+      const after = clamp(+(before + delta).toFixed(4), 0, 1);
+      next.formationMastery[formation] = after;
+
+      for (const p of eligibleTeam) {
+        updateFitness(p.id, fitnessCost);
+        activeParticipantIds.add(p.id);
+      }
+
+      const padNote = eligibleTeam.length < 5 ? `（含 ${5 - eligibleTeam.length} 名陪练）` : '';
+      const summary = `${formation} 阵型熟练度 +${(delta * 100).toFixed(1)}%（现 ${(after * 100).toFixed(1)}%）${padNote}`;
+      highlights.push(`全队合练 · ${summary}`);
+      items.push({
+        zone: 'team',
+        playerIds: eligibleTeam.map((p) => p.id),
+        summary,
+        fitnessCostApplied: fitnessCost,
+        detail: {
+          formation,
+          masteryBefore: before,
+          masteryAfter: after,
+          masteryDelta: +(after - before).toFixed(4),
+        },
+      });
+    }
+  } else if (teamAssigned.length === 1) {
+    items.push({
+      zone: 'team',
+      playerIds: [teamAssigned[0].id],
+      summary: `全队合练场等待队友（仅 ${teamAssigned[0].name}）`,
+      fitnessCostApplied: 0,
+      detail: { skippedReason: '至少需要 2 名球员才可开练' },
+    });
+  }
+
+  // 4) REST zone recovery (once/week when fitnessCostEnabled = true)
+  const restedPlayers = next.roster.filter((p) => !activeParticipantIds.has(p.id));
+  const recoveredIds: PlayerId[] = [];
+  if (config.fitnessCostEnabled) {
+    for (const rp of restedPlayers) {
+      const idx = next.roster.findIndex((p) => p.id === rp.id);
+      if (idx >= 0 && next.roster[idx].preMatchFitness < 1.0) {
+        next.roster[idx] = {
+          ...next.roster[idx],
+          preMatchFitness: Math.min(1.0, +(next.roster[idx].preMatchFitness + WEEKLY_REST_RECOVERY).toFixed(4)),
+        };
+        recoveredIds.push(rp.id);
+      }
+    }
+  }
+  items.push({
+    zone: 'rest',
+    playerIds: restedPlayers.map((p) => p.id),
+    summary:
+      config.fitnessCostEnabled && recoveredIds.length > 0
+        ? `${recoveredIds.length} 名轮休球员恢复 +${Math.round(WEEKLY_REST_RECOVERY * 100)}% 体能`
+        : `${restedPlayers.length} 名球员轮休待命`,
+    fitnessCostApplied: 0,
+    detail: { recoveredPlayers: recoveredIds },
+  });
+
+  // Update weekly tracking (KEEP trainingPlan.assignments INTACT for Day 2+ inheritance!)
+  next.training.participantsThisWeek = [...activeParticipantIds];
+  next.training.slotsLeft = 0;
+  next.training.settledDrillIds.push(`DAILY-S${next.season}-W${next.week}`);
+  next.trainingSettledWeek = next.week;
+
+  const report: DailyTrainingReport = {
+    season: next.season,
+    week: next.week,
+    executedAtSeed: baseSeed,
+    items,
+    highlights: highlights.length > 0 ? highlights : ['全员轮休蓄力，准备迎战'],
+    totalActivePlayers: activeParticipantIds.size,
+    totalRestedPlayers: restedPlayers.length,
+  };
+  next.lastTrainingReport = report;
+
+  // Guard against any stale reference
+  void findRosterPlayer;
+
+  return {
+    ok: true,
+    alreadyExecuted: false,
+    state: next,
+    report,
+    pairPreviewFrames,
+    teamPreviewFrames,
+    soloPreviewFrames,
+  };
+}
+
+export interface ReconcileOptions {
+  /** If defined, sets trainingPlan.inheritedFromWeek to this value */
+  markInheritedFromWeek?: number | null;
+  /** If true, keeps existing inheritedFromWeek value untouched */
+  keepInherited?: boolean;
+  /** If true (default), auto-rests players below fitness floor when config.fitnessCostEnabled is true */
+  checkFitness?: boolean;
+}
+
+/**
+ * Reconciles the persistent DailyTrainingPlan for a new week or roster mutation:
+ * - Preserves every surviving roster player's zone verbatim
+ * - Removes sold/retired players, places new players in 'rest'
+ * - Moves GK out of 'pair' and trims over-cap zones cleanly to 'rest'
+ * - When config.fitnessCostEnabled & checkFitness !== false, auto-rests players below 60% floor
+ *   with clear autoRestedNotes entries
+ */
+export function reconcileTrainingPlanForNextWeek(
+  state: ClubSeasonState,
+  config: TrainingConfig = DEFAULT_TRAINING_CONFIG,
+  options: ReconcileOptions = {}
+): ClubSeasonState {
+  const next = cloneState(state);
+  const prev = next.trainingPlan;
+  const rosterById = new Map(next.roster.map((p) => [p.id, p]));
+  const nextAssignments: Record<PlayerId, TrainingZoneId> = {};
+  const nextSoloFocus: Record<PlayerId, SoloPlayerFocus> = {};
+  const autoRestedNotes: string[] = [];
+
+  // Carry over surviving players verbatim; new players start in 'rest'
+  for (const p of next.roster) {
+    const prevZone = prev.assignments[p.id];
+    nextAssignments[p.id] = prevZone ?? 'rest';
+    if (prev.soloFocus[p.id]) {
+      nextSoloFocus[p.id] = { ...prev.soloFocus[p.id] };
+    }
+  }
+
+  // Ensure GK is never left in 'pair'
+  for (const p of next.roster) {
+    if (p.position === 'GK' && nextAssignments[p.id] === 'pair') {
+      nextAssignments[p.id] = 'rest';
+    }
+  }
+
+  // Enforce zone caps cleanly
+  for (const zone of ['solo', 'pair', 'team'] as const) {
+    const cap = ZONE_CAPS[zone];
+    const occupants = next.roster.filter((p) => nextAssignments[p.id] === zone);
+    for (let i = cap; i < occupants.length; i++) {
+      nextAssignments[occupants[i].id] = 'rest';
+    }
+  }
+
+  // Ensure team zone has at most 1 GK
+  const teamGks = next.roster.filter((p) => nextAssignments[p.id] === 'team' && p.position === 'GK');
+  for (let i = 1; i < teamGks.length; i++) {
+    nextAssignments[teamGks[i].id] = 'rest';
+  }
+
+  // Fitness-floor auto-rest when stamina/fitness cost is enabled
+  const shouldCheckFitness = options.checkFitness !== false && config.fitnessCostEnabled;
+  if (shouldCheckFitness) {
+    for (const p of next.roster) {
+      const z = nextAssignments[p.id];
+      if (z === 'rest') continue;
+      const cost = VENUE_FITNESS_COST[zoneToVenue(z)];
+      if (p.preMatchFitness - cost < MIN_FITNESS_FLOOR - 1e-9) {
+        nextAssignments[p.id] = 'rest';
+        autoRestedNotes.push(
+          `${p.name} 体能 ${Math.round(p.preMatchFitness * 100)}% 低于阈值，已自动调整为轮休`
+        );
+      }
+    }
+  }
+
+  // Drop focus entries for players no longer on roster
+  for (const pid of Object.keys(nextSoloFocus)) {
+    if (!rosterById.has(pid)) delete nextSoloFocus[pid];
+  }
+
+  next.trainingPlan = {
+    assignments: nextAssignments,
+    soloFocus: nextSoloFocus,
+    pairNudgeTeamwork: prev.pairNudgeTeamwork,
+    teamFormation: prev.teamFormation,
+    inheritedFromWeek: options.keepInherited
+      ? prev.inheritedFromWeek
+      : options.markInheritedFromWeek !== undefined
+        ? options.markInheritedFromWeek
+        : prev.inheritedFromWeek,
+    autoRestedNotes: options.keepInherited ? [...prev.autoRestedNotes] : autoRestedNotes,
+  };
+
+  return next;
 }

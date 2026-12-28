@@ -34,7 +34,7 @@ import {
   updateGkStateMachine,
   updatePlayerStamina,
 } from './physics';
-import { FORMATION_TEMPLATES, updateTacticsForMatch } from './tactics';
+import { FORMATION_TEMPLATES, MENTALITY_CONFIG, applyFormationKeepingHarness, updateTacticsForMatch } from './tactics';
 import {
   type BrainSpeciesId,
   type CandidateAction,
@@ -187,6 +187,7 @@ export function createMatchState(scenario: Scenario, fitnessCostEnabled = false)
     home: {
       team: 'HOME',
       formation: scenario.homeFormation,
+      mentality: scenario.homeMentality ?? 'BALANCED',
       mastery: scenario.homeMastery ?? 0.85,
       phase: 'ATTACK',
       pendingPhase: null,
@@ -200,10 +201,13 @@ export function createMatchState(scenario: Scenario, fitnessCostEnabled = false)
       score: 0,
       kPressEff: 1,
       kCoverEff: 1,
+      freeRadius: MENTALITY_CONFIG[scenario.homeMentality ?? 'BALANCED'].freeRadius,
+      tetherStrength: MENTALITY_CONFIG[scenario.homeMentality ?? 'BALANCED'].tetherStrength,
     },
     away: {
       team: 'AWAY',
       formation: scenario.awayFormation,
+      mentality: scenario.awayMentality ?? 'BALANCED',
       mastery: scenario.awayMastery ?? 0.85,
       phase: 'DEFEND',
       pendingPhase: null,
@@ -217,6 +221,8 @@ export function createMatchState(scenario: Scenario, fitnessCostEnabled = false)
       score: 0,
       kPressEff: 1,
       kCoverEff: 1,
+      freeRadius: MENTALITY_CONFIG[scenario.awayMentality ?? 'BALANCED'].freeRadius,
+      tetherStrength: MENTALITY_CONFIG[scenario.awayMentality ?? 'BALANCED'].tetherStrength,
     },
     players,
     pairChemistry: { ...(scenario.pairChemistry ?? {}) },
@@ -596,6 +602,9 @@ export function stepMatchTick(
       [desVx, desVy] = computeSeekVelocity(p, p.anchorX, p.anchorY, 0.45, state.config.stamina.enabled);
     }
 
+    // Unified NN-compatible formation-keeping harness (elastic anchor tether + anti-beehive spacing + cover leash)
+    [desVx, desVy] = applyFormationKeepingHarness(state, p, desVx, desVy, isOwner);
+
     achievedSpeeds[i] = stepPlayerMovement(
       p,
       desVx,
@@ -651,24 +660,33 @@ export function stepMatchTick(
 
   // Formation & touch diagnostics sampling (every 15 ticks)
   if (diag && state.tick % 15 === 0) {
-    let hDefX = 0, hCnt = 0, aDefX = 0, aCnt = 0;
+    const homeOutLx: number[] = [];
+    const awayOutLx: number[] = [];
     for (let i = 0; i < state.players.length; i++) {
       const p = state.players[i];
       if (p.phys.isGk) continue;
       const [lx] = toTeamLocal(p.team, p.x, p.y);
       if (p.team === 'HOME') {
-        if (p.isCoverOwner) { hDefX += lx; hCnt++; }
+        homeOutLx.push(lx);
         if (p.isPrimaryPresser) {
           diag.homePressDistSum += dist2(p.x, p.y, state.ball.x, state.ball.y);
           diag.homePressSamples++;
         }
       } else {
-        if (p.isCoverOwner) { aDefX += lx; aCnt++; }
+        awayOutLx.push(lx);
       }
     }
-    if (hCnt > 0 && aCnt > 0) {
-      diag.homeDefLineSum += hDefX / hCnt;
-      diag.awayDefLineSum += aDefX / aCnt;
+    if (homeOutLx.length > 0 && awayOutLx.length > 0) {
+      homeOutLx.sort((a, b) => a - b);
+      awayOutLx.sort((a, b) => a - b);
+      const hK = Math.min(2, homeOutLx.length);
+      const aK = Math.min(2, awayOutLx.length);
+      let hSum = 0;
+      let aSum = 0;
+      for (let k = 0; k < hK; k++) hSum += homeOutLx[k];
+      for (let k = 0; k < aK; k++) aSum += awayOutLx[k];
+      diag.homeDefLineSum += hSum / hK;
+      diag.awayDefLineSum += aSum / aK;
       diag.defLineSamples++;
     }
     if (state.possession.ownerId) {

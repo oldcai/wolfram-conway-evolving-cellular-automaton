@@ -9,28 +9,35 @@ import rawWeightsDefault from '../training/weights_default.json';
 import {
   advanceOffseason,
   deserializeSeasonState,
+  dismissClubRenamePrompt,
   getActiveStarters,
   getMarketRerollFee,
+  getRivalMentality,
   getSortedStandings,
   LEAGUE_ROUNDS_PER_SEASON,
   MARKET_FREEZE_FEE,
   MARKET_TRIAL_FEE,
+  renameUserClub,
   repairLineupAndBench,
   rerollMarket,
   runTrialScrimmage,
   sellRosterPlayer,
   serializeSeasonState,
+  setDefaultMentality,
   settleWeekAndAdvance,
+  shouldPromptClubRename,
   signMarketPlayer,
   toggleFreezeMarketPlayer,
   type TrialScrimmageReport,
 } from '../club/economy';
 import {
-  canApplyGrowth,
   ClubRng,
   computeSaleValue,
   createStarterClub,
+  deriveClubMonogram,
+  generateEntropySeed,
   generatePlayer,
+  generateUniqueClubName,
   getAvailableGrowthHeadroom,
   getPlayerOverall,
   getPlayerStatSum,
@@ -40,18 +47,23 @@ import {
   STARTER_SHIRT_NUMBERS,
   USER_CLUB_ID,
   type ClubSeasonState,
+  type SoloPlayerFocus,
+  type TrainingZoneId,
 } from '../club/generator';
 import {
+  assignStartersToTeamZone,
   DEFAULT_TRAINING_CONFIG,
   getPairChemistryLevel,
+  getPlayersInTrainingZone,
+  movePlayerToTrainingZone,
   previewTrainingSession,
-  runTrainingSession,
+  runDailyTrainingPlan,
+  setPairNudgeTeamwork,
+  setSoloPlayerFocus,
+  setTeamTrainingFormation,
   VENUE_FITNESS_COST,
-  type SoloFocusMode,
-  type TrainingExecutionResult,
-  type TrainingPreviewResult,
-  type TrainingRequest,
-  type TrainingVenueId,
+  WEEKLY_REST_RECOVERY,
+  ZONE_CAPS,
 } from '../club/training';
 import { createPlayerBrain, type BrainRegistryOverrides } from '../engine/brains/registry';
 import { derivePhysicsProfile, executeRestartKick, placePlayersForRestart, triggerRestart } from '../engine/physics';
@@ -61,10 +73,16 @@ import {
   stepMatchTick,
   type StepDiagnosticsTracker,
 } from '../engine/simulator';
-import { activateShout, FORMATION_TEMPLATES, updateTacticsForMatch } from '../engine/tactics';
+import {
+  activateShout,
+  FORMATION_TEMPLATES,
+  MENTALITY_CONFIG,
+  setTeamFormation,
+  setTeamMentality,
+  updateTacticsForMatch,
+} from '../engine/tactics';
 import {
   getPairChem,
-  pairChemKey,
   validateBrainWeights,
   type BrainSpeciesId,
   type FormationId,
@@ -74,6 +92,7 @@ import {
   type MatchEvent,
   type MatchFrame,
   type MatchState,
+  type MentalityId,
   type Player,
   type PlayerId,
   type PlaystyleZ,
@@ -82,6 +101,7 @@ import {
   type TeamId,
   type TrainingConfig,
 } from '../engine/types';
+import { FootballSoundEngine } from './audio/sound_engine';
 import {
   PitchRenderer,
   type GoalFlashState,
@@ -228,48 +248,66 @@ interface DrillPlaybackState {
   frames: MatchFrame[];
   events: MatchEvent[];
   playersMeta: Player[];
-  awayPlayersMeta: Player[];
   frameIdx: number;
   playing: boolean;
   speed: 1 | 2 | 4;
-  isExecutedResult: boolean;
-  lastExecSummary: TrainingExecutionResult['summary'];
   accumMs: number;
 }
 
 interface AppSettings {
   staminaEnabled: boolean;
+  soundEnabled: boolean;
 }
+
+const MENTALITY_ORDER: ReadonlyArray<MentalityId> = ['PARK_THE_BUS', 'BALANCED', 'ALL_OUT_ATTACK'];
+
+const MENTALITY_UI: Record<MentalityId, { title: string; sub: string; cls: string }> = {
+  PARK_THE_BUS: { title: '铁桶防御', sub: '严守防线', cls: 'is-mentality-bus' },
+  BALANCED: { title: '攻守兼备', sub: '平衡转换', cls: '' },
+  ALL_OUT_ATTACK: { title: '疯狗进攻', sub: '全线压上', cls: 'is-mentality-atk' },
+};
+
+const ZONE_LABELS: Record<TrainingZoneId, string> = {
+  rest: '休整恢复区',
+  pair: '双人配合场',
+  solo: '个人专项场',
+  team: '全队合练场',
+};
+
+const SOLO_STYLE_OPTIONS: ReadonlyArray<{
+  axis: keyof PlaystyleZ;
+  dir: 1 | -1;
+  label: string;
+}> = [
+  { axis: 'verticality', dir: 1, label: '球风 · 纵深直塞 (+0.12)' },
+  { axis: 'verticality', dir: -1, label: '球风 · 短传渗透 (-0.12)' },
+  { axis: 'teamwork', dir: 1, label: '球风 · 团队协作 (+0.12)' },
+  { axis: 'teamwork', dir: -1, label: '球风 · 个人突破 (-0.12)' },
+  { axis: 'aggression', dir: 1, label: '球风 · 高位逼抢 (+0.12)' },
+  { axis: 'aggression', dir: -1, label: '球风 · 稳守站位 (-0.12)' },
+  { axis: 'forwardRuns', dir: 1, label: '球风 · 积极前插 (+0.12)' },
+  { axis: 'forwardRuns', dir: -1, label: '球风 · 拖后策应 (-0.12)' },
+];
 
 class FootballManagerApp {
   private season: ClubSeasonState;
   private settings: AppSettings;
+  private sound: FootballSoundEngine;
   private activeView: NavViewId = 'training';
   private resetConfirmPending = false;
+  private renameModalAsOnboarding = false;
 
-  // Training Ground state
-  private trainingVenue: TrainingVenueId = 'pair_chemistry';
-  private pairSlotA: PlayerId | null = null;
-  private pairSlotB: PlayerId | null = null;
-  private pairNudgeTeamwork = true;
-  private soloPlayerId: PlayerId | null = null;
-  private soloMode: SoloFocusMode = 'stat';
-  private soloTargetStats: string[] = ['pace'];
-  private soloStyleAxis: keyof PlaystyleZ = 'teamwork';
-  private soloStyleDir: 1 | -1 = 1;
-  private teamScrimmageFormation: FormationId = '1-2-1';
+  // Spatial Training Board state
   private inspectedPlayerId: PlayerId | null = null;
-  private currentPreview: TrainingPreviewResult | null = null;
+  private draggingPlayerId: PlayerId | null = null;
+  private lastPairPreviewKey = '';
   private drillPlayback: DrillPlaybackState = {
     frames: [],
     events: [],
     playersMeta: [],
-    awayPlayersMeta: [],
     frameIdx: 0,
     playing: true,
     speed: 2,
-    isExecutedResult: false,
-    lastExecSummary: null,
     accumMs: 0,
   };
 
@@ -299,12 +337,19 @@ class FootballManagerApp {
 
   constructor() {
     this.settings = this.loadSettings();
+    this.sound = new FootballSoundEngine({
+      basePath: './audio',
+      muted: !this.settings.soundEnabled,
+    });
     this.season = this.loadSeason();
     this.syncDefaultTrainingSelections();
     this.initRenderers();
     this.bindStaticEvents();
     this.refreshTrainingPreview();
     this.renderAll();
+    if (shouldPromptClubRename(this.season)) {
+      this.openClubRenameModal(true);
+    }
     this.startLoop();
   }
 
@@ -317,12 +362,15 @@ class FootballManagerApp {
       const raw = localStorage.getItem(SETTINGS_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<AppSettings>;
-        return { staminaEnabled: parsed.staminaEnabled !== false };
+        return {
+          staminaEnabled: parsed.staminaEnabled !== false,
+          soundEnabled: parsed.soundEnabled !== false,
+        };
       }
     } catch {
       // ignore storage errors
     }
-    return { staminaEnabled: true };
+    return { staminaEnabled: true, soundEnabled: true };
   }
 
   private saveSettings(): void {
@@ -344,7 +392,13 @@ class FootballManagerApp {
     } catch {
       // fallback cleanly to fresh club
     }
-    return createStarterClub(2026);
+    const fresh = createStarterClub();
+    try {
+      localStorage.setItem(STORAGE_KEY, serializeSeasonState(fresh));
+    } catch {
+      // ignore
+    }
+    return fresh;
   }
 
   private saveSeason(): void {
@@ -419,47 +473,20 @@ class FootballManagerApp {
 
   private syncDefaultTrainingSelections(): void {
     const starters = getActiveStarters(this.season);
-    const outfieldStarters = starters.filter((p) => p.position === 'OUTFIELD');
     const rosterIds = new Set(this.season.roster.map((p) => p.id));
+    const pairPlayers = getPlayersInTrainingZone(this.season, 'pair');
+    const soloPlayers = getPlayersInTrainingZone(this.season, 'solo');
 
-    if (!this.pairSlotA || !rosterIds.has(this.pairSlotA)) {
-      const lw = this.season.roster.find((p) => p.id === 'ms_lw_07') ?? outfieldStarters[1] ?? outfieldStarters[0];
-      this.pairSlotA = lw?.id ?? null;
-    }
-    if (!this.pairSlotB || !rosterIds.has(this.pairSlotB) || this.pairSlotB === this.pairSlotA) {
-      const st =
-        this.season.roster.find((p) => p.id === 'ms_st_09' && p.id !== this.pairSlotA) ??
-        outfieldStarters.find((p) => p.id !== this.pairSlotA) ??
-        this.season.roster.find((p) => p.position === 'OUTFIELD' && p.id !== this.pairSlotA);
-      this.pairSlotB = st?.id ?? null;
-    }
-    if (!this.soloPlayerId || !rosterIds.has(this.soloPlayerId)) {
-      this.soloPlayerId = this.pairSlotA ?? starters[0]?.id ?? null;
-    }
     if (!this.inspectedPlayerId || !rosterIds.has(this.inspectedPlayerId)) {
-      this.inspectedPlayerId = this.pairSlotA ?? starters[0]?.id ?? null;
+      this.inspectedPlayerId = pairPlayers[0]?.id ?? soloPlayers[0]?.id ?? starters[1]?.id ?? starters[0]?.id ?? null;
     }
     if (!this.squadSelectedId || !rosterIds.has(this.squadSelectedId)) {
       this.squadSelectedId = starters[1]?.id ?? starters[0]?.id ?? null;
     }
-    this.teamScrimmageFormation = this.season.activeTactics.formation;
-    this.ensureValidSoloStatSelection();
   }
 
-  private ensureValidSoloStatSelection(): void {
-    const p = this.season.roster.find((r) => r.id === this.soloPlayerId);
-    if (!p) return;
-    if (p.position === 'GK' && this.soloMode === 'style') {
-      this.soloMode = 'stat';
-    }
-    const keys = p.position === 'GK' ? (GK_STAT_KEYS as readonly string[]) : (OUTFIELD_STAT_KEYS as readonly string[]);
-    const valid = this.soloTargetStats.filter((k) => keys.includes(k) && getAvailableGrowthHeadroom(p, k) > 0);
-    if (valid.length === 0) {
-      const firstLegal = keys.find((k) => getAvailableGrowthHeadroom(p, k) > 0);
-      this.soloTargetStats = firstLegal ? [firstLegal] : [keys[0]];
-    } else {
-      this.soloTargetStats = valid.slice(0, 2);
-    }
+  private sanitizeTrainingSelections(): void {
+    this.syncDefaultTrainingSelections();
   }
 
   // --------------------------------------------------------------------------
@@ -493,12 +520,72 @@ class FootballManagerApp {
   }
 
   private bindStaticEvents(): void {
+    // Unlock HTMLAudioElement pools on first user gesture
+    const unlockOnce = () => {
+      this.sound.unlock();
+    };
+    window.addEventListener('pointerdown', unlockOnce, { once: true });
+    window.addEventListener('keydown', unlockOnce, { once: true });
+
     // Global nav tabs
     document.querySelectorAll<HTMLButtonElement>('.nav-tab[data-nav]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const nav = btn.dataset.nav as NavViewId;
         this.switchView(nav);
       });
+    });
+
+    // Click club name in header anytime to rename club
+    document.getElementById('club-name')?.addEventListener('click', () => {
+      this.openClubRenameModal(false);
+    });
+
+    // Club Rename Modal controls
+    const renameInput = document.getElementById('input-club-name') as HTMLInputElement | null;
+    renameInput?.addEventListener('input', () => {
+      const errEl = document.getElementById('rename-error-msg');
+      if (errEl) errEl.hidden = true;
+      const monoEl = document.getElementById('crest-home-mono');
+      if (monoEl) {
+        const val = renameInput.value.trim();
+        monoEl.textContent = val.length > 0 ? deriveClubMonogram(val) : this.season.clubMonogram;
+      }
+    });
+    renameInput?.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        this.submitClubRename();
+      } else if (ev.key === 'Escape') {
+        this.closeClubRenameModal(true);
+      }
+    });
+    document.getElementById('btn-rename-random')?.addEventListener('click', () => {
+      if (!renameInput) return;
+      const used = new Set<string>([
+        this.season.clubName,
+        renameInput.value.trim(),
+        ...this.season.aiClubs.map((c) => c.name),
+      ]);
+      const nextName = generateUniqueClubName(new ClubRng(generateEntropySeed()), used);
+      renameInput.value = nextName;
+      const monoEl = document.getElementById('crest-home-mono');
+      if (monoEl) monoEl.textContent = deriveClubMonogram(nextName);
+      const errEl = document.getElementById('rename-error-msg');
+      if (errEl) errEl.hidden = true;
+    });
+    document.getElementById('btn-rename-dismiss')?.addEventListener('click', () => {
+      this.closeClubRenameModal(true);
+    });
+    document.getElementById('btn-rename-confirm')?.addEventListener('click', () => {
+      this.submitClubRename();
+    });
+
+    // Sound Toggle (club header + match header)
+    document.getElementById('btn-sound-toggle')?.addEventListener('click', () => {
+      this.toggleSoundEnabled(!this.settings.soundEnabled);
+    });
+    document.getElementById('btn-match-sound-toggle')?.addEventListener('click', () => {
+      this.toggleSoundEnabled(!this.settings.soundEnabled);
     });
 
     // Global Stamina Toggle (header + squad sync)
@@ -516,82 +603,100 @@ class FootballManagerApp {
     btnReset?.addEventListener('click', () => {
       if (!this.resetConfirmPending) {
         this.resetConfirmPending = true;
-        btnReset.textContent = '再点确认重置';
+        btnReset.textContent = '确认重置';
         btnReset.classList.add('is-danger');
         window.setTimeout(() => {
           this.resetConfirmPending = false;
-          btnReset.textContent = '重置存档';
+          btnReset.textContent = '重置';
           btnReset.classList.remove('is-danger');
         }, 3000);
         return;
       }
       this.resetConfirmPending = false;
-      btnReset.textContent = '重置存档';
+      btnReset.textContent = '重置';
       btnReset.classList.remove('is-danger');
+      this.sound.stopAmbience();
       try {
         localStorage.removeItem(STORAGE_KEY);
       } catch {
         // ignore storage errors under strict file:// origins
       }
-      this.season = createStarterClub(2026);
+      this.season = createStarterClub();
       this.matchSession = null;
       this.activeTrial = null;
+      this.lastPairPreviewKey = '';
       this.syncDefaultTrainingSelections();
       this.saveSeason();
-      this.refreshTrainingPreview();
+      this.refreshTrainingPreview(true);
       this.switchView('training');
-      this.showToast('已重置存档，欢迎回到第 1 赛季第 1 周！');
+      this.showToast(`已开启全新随机存档：${this.season.clubName}！`);
     });
 
-    // Training Venue tabs
-    document.querySelectorAll<HTMLButtonElement>('.venue-tab[data-venue]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const v = btn.dataset.venue;
-        const map: Record<string, TrainingVenueId> = {
-          solo: 'solo_drill',
-          pair: 'pair_chemistry',
-          team: 'team_scrimmage',
-        };
-        this.trainingVenue = map[v ?? 'pair'] ?? 'pair_chemistry';
-        this.drillPlayback.isExecutedResult = false;
-        this.drillPlayback.lastExecSummary = null;
-        this.refreshTrainingPreview();
-        this.renderTrainingView();
+    // Spatial Training Board Drop-Zones (HTML5 Drag-and-Drop across all 4 zones)
+    document.querySelectorAll<HTMLElement>('[data-drop-zone]').forEach((zoneEl) => {
+      const targetZone = zoneEl.dataset.dropZone as TrainingZoneId;
+
+      zoneEl.addEventListener('dragover', (ev) => {
+        ev.preventDefault();
+        const pid = this.draggingPlayerId;
+        const player = pid ? this.season.roster.find((r) => r.id === pid) : null;
+        const invalid = Boolean(player && targetZone === 'pair' && player.position === 'GK');
+        zoneEl.classList.toggle('is-drag-invalid', invalid);
+        zoneEl.classList.toggle('is-drag-over', !invalid);
+        if (ev.dataTransfer) {
+          ev.dataTransfer.dropEffect = invalid ? 'none' : 'move';
+        }
+      });
+
+      zoneEl.addEventListener('dragleave', (ev) => {
+        const rel = ev.relatedTarget as Node | null;
+        if (rel && zoneEl.contains(rel)) return;
+        zoneEl.classList.remove('is-drag-over', 'is-drag-invalid');
+      });
+
+      zoneEl.addEventListener('drop', (ev) => {
+        ev.preventDefault();
+        zoneEl.classList.remove('is-drag-over', 'is-drag-invalid');
+        const pid = ev.dataTransfer?.getData('text/plain') || this.draggingPlayerId;
+        this.draggingPlayerId = null;
+        if (!pid) return;
+        this.handleMovePlayerToZone(pid, targetZone);
       });
     });
 
-    // Drill playback controls
+    // Pair teamwork nudge inline checkbox
+    const pairNudgeChk = document.getElementById('chk-pair-nudge-board') as HTMLInputElement | null;
+    pairNudgeChk?.addEventListener('change', () => {
+      this.season = setPairNudgeTeamwork(this.season, pairNudgeChk.checked);
+      this.saveSeason();
+      this.renderHeader();
+      this.renderTrainingView();
+    });
+
+    // Team zone: assign all 5 starters one-click
+    document.getElementById('btn-assign-starters-team')?.addEventListener('click', () => {
+      const res = assignStartersToTeamZone(this.season, this.getTrainingConfig());
+      this.season = res.state;
+      this.saveSeason();
+      this.refreshTrainingPreview();
+      this.renderHeader();
+      this.renderTrainingView();
+      if (res.skippedLowFitness.length > 0) {
+        this.showToast(res.reason ?? '部分首发体能不足，已自动留置休整区');
+      } else {
+        this.showToast(`已将首发 5 人一键拉入全队合练场（${FORMATION_LABELS[this.season.trainingPlan.teamFormation]}）`);
+      }
+    });
+
+    // 2v2 mini-pitch play/pause button
     document.getElementById('btn-drill-play')?.addEventListener('click', () => {
       this.drillPlayback.playing = !this.drillPlayback.playing;
       this.updateDrillPlayButton();
     });
 
-    document.querySelectorAll<HTMLButtonElement>('.seg-speed[data-drill-speed]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const sp = Number(btn.dataset.drillSpeed) as 1 | 2 | 4;
-        this.drillPlayback.speed = sp;
-        document.querySelectorAll<HTMLButtonElement>('.seg-speed[data-drill-speed]').forEach((b) => {
-          b.classList.toggle('is-active', Number(b.dataset.drillSpeed) === sp);
-        });
-      });
-    });
-
-    const scrubber = document.getElementById('drill-scrubber-track');
-    scrubber?.addEventListener('click', (ev) => {
-      if (this.drillPlayback.frames.length === 0) return;
-      const rect = scrubber.getBoundingClientRect();
-      const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
-      this.drillPlayback.frameIdx = Math.min(
-        this.drillPlayback.frames.length - 1,
-        Math.floor(ratio * this.drillPlayback.frames.length),
-      );
-      this.renderTrainingCanvas();
-      this.updateDrillScrubberDom();
-    });
-
-    // Primary Training CTA
+    // Unified Primary CTA: Confirm Daily Training & Immediately Kick Off Match
     document.getElementById('btn-start-training')?.addEventListener('click', () => {
-      this.handleExecuteTraining();
+      this.handleConfirmTrainingAndKickoff();
     });
 
     // Match header controls
@@ -611,6 +716,7 @@ class FootballManagerApp {
         const sp = Number(btn.dataset.speed) as 1 | 2 | 4;
         this.matchSession.speed = sp;
         this.matchSession.paused = false;
+        if (!this.matchSession.state.finished) this.sound.startAmbience();
         this.renderMatchHeader();
       });
     });
@@ -618,6 +724,11 @@ class FootballManagerApp {
     document.getElementById('btn-match-pause')?.addEventListener('click', () => {
       if (!this.matchSession) return;
       this.matchSession.paused = !this.matchSession.paused;
+      if (this.matchSession.paused || this.matchSession.state.finished) {
+        this.sound.stopAmbience();
+      } else {
+        this.sound.startAmbience();
+      }
       this.renderMatchHeader();
     });
 
@@ -670,9 +781,93 @@ class FootballManagerApp {
       else if (ev.key === ' ') {
         ev.preventDefault();
         this.matchSession.paused = !this.matchSession.paused;
+        if (this.matchSession.paused || this.matchSession.state.finished) {
+          this.sound.stopAmbience();
+        } else {
+          this.sound.startAmbience();
+        }
         this.renderMatchHeader();
       }
     });
+  }
+
+  private openClubRenameModal(asOnboarding: boolean): void {
+    const modal = document.getElementById('club-rename-modal');
+    const input = document.getElementById('input-club-name') as HTMLInputElement | null;
+    const titleEl = document.getElementById('rename-modal-title');
+    const subEl = document.getElementById('rename-modal-sub');
+    const dismissBtn = document.getElementById('btn-rename-dismiss');
+    const errEl = document.getElementById('rename-error-msg');
+    if (!modal || !input) return;
+
+    this.renameModalAsOnboarding = asOnboarding;
+    input.value = this.season.clubName;
+    if (errEl) errEl.hidden = true;
+    if (titleEl) titleEl.textContent = asOnboarding ? '为你的战队正式命名' : '修改俱乐部名称';
+    if (subEl) {
+      subEl.textContent = asOnboarding
+        ? '首战已打响！给这支 5v5 战队起一个专属队名（2–16 字），之后也可随时点击左上角队名修改。'
+        : '输入 2–16 个字符的新俱乐部名称，队徽字母将同步更新。';
+    }
+    if (dismissBtn) dismissBtn.textContent = asOnboarding ? '先用当前队名' : '取消';
+    modal.hidden = false;
+    window.setTimeout(() => {
+      input.focus();
+      input.select();
+    }, 30);
+  }
+
+  private closeClubRenameModal(dismissPrompt: boolean): void {
+    const modal = document.getElementById('club-rename-modal');
+    if (modal) modal.hidden = true;
+    if (dismissPrompt && this.renameModalAsOnboarding) {
+      this.season = dismissClubRenamePrompt(this.season);
+      this.saveSeason();
+    }
+    this.renameModalAsOnboarding = false;
+    this.renderHeader();
+  }
+
+  private submitClubRename(): void {
+    const input = document.getElementById('input-club-name') as HTMLInputElement | null;
+    const errEl = document.getElementById('rename-error-msg');
+    if (!input) return;
+    const res = renameUserClub(this.season, input.value);
+    if (!res.ok) {
+      if (errEl) {
+        errEl.hidden = false;
+        errEl.textContent = res.error ?? '俱乐部名称长度需为 2–16 个字符';
+      }
+      return;
+    }
+    this.season = res.state;
+    this.saveSeason();
+    this.renameModalAsOnboarding = false;
+    const modal = document.getElementById('club-rename-modal');
+    if (modal) modal.hidden = true;
+    this.renderAll();
+    this.showToast(`战队已正式命名为「${this.season.clubName}」（队徽 ${this.season.clubMonogram}）`);
+  }
+
+  private toggleSoundEnabled(enabled: boolean): void {
+    this.settings.soundEnabled = enabled;
+    this.saveSettings();
+    this.sound.unlock();
+    this.sound.setMuted(!enabled);
+    if (enabled && this.activeView === 'match' && this.matchSession && !this.matchSession.paused && !this.matchSession.state.finished) {
+      this.sound.startAmbience();
+    }
+    this.renderHeader();
+    this.renderMatchHeader();
+    this.showToast(enabled ? '比赛音效已开启' : '比赛音效已静音');
+  }
+
+  private changeDefaultMentality(mentality: MentalityId): void {
+    if (this.season.defaultMentality === mentality) return;
+    this.season = setDefaultMentality(this.season, mentality);
+    this.saveSeason();
+    this.renderAll();
+    this.showToast(`默认攻防策略已切换为「${MENTALITY_CONFIG[mentality].labelZh}」`);
   }
 
   private toggleStaminaModule(enabled: boolean): void {
@@ -698,6 +893,11 @@ class FootballManagerApp {
     }
 
     this.activeView = view;
+    if (view !== 'match') {
+      this.sound.stopAmbience();
+    } else if (this.matchSession && !this.matchSession.paused && !this.matchSession.state.finished) {
+      this.sound.startAmbience();
+    }
     const appEl = document.getElementById('app');
     const clubHdr = document.getElementById('club-header');
     const matchHdr = document.getElementById('match-header');
@@ -749,6 +949,17 @@ class FootballManagerApp {
 
     const nameEl = document.getElementById('club-name');
     if (nameEl) nameEl.textContent = this.season.clubName;
+    document.title = `${this.season.clubName} · 5v5 AI 足球经理`;
+
+    const homeMonoEl = document.getElementById('crest-home-mono');
+    if (homeMonoEl) {
+      homeMonoEl.textContent = this.season.clubMonogram || deriveClubMonogram(this.season.clubName);
+    }
+
+    const ladderRankEl = document.getElementById('hdr-ladder-rank');
+    if (ladderRankEl) {
+      ladderRankEl.textContent = `#${rank}`;
+    }
 
     const standEl = document.getElementById('club-standing');
     if (standEl) {
@@ -765,18 +976,24 @@ class FootballManagerApp {
     if (oppEl) oppEl.textContent = opp ? opp.name : '休赛期结算';
     if (oppFormEl) oppFormEl.textContent = opp ? FORMATION_LABELS[opp.formation] : '—';
 
-    const slotsLeft = this.season.training.slotsLeft;
-    const totalSlots = DEFAULT_TRAINING_CONFIG.weeklySlots;
-    const pipsEl = document.getElementById('hdr-slot-pips');
-    if (pipsEl) {
-      pipsEl.innerHTML = Array.from({ length: totalSlots })
-        .map((_, i) => `<span class="slot-pip ${i < slotsLeft ? 'is-filled' : ''}"></span>`)
-        .join('');
-    }
-    const countEl = document.getElementById('hdr-slot-count');
-    if (countEl) {
-      countEl.textContent = `${slotsLeft}/${totalSlots}`;
-      countEl.className = `num ${slotsLeft > 0 ? 'text-accent' : 'text-muted'}`;
+    const planSummaryEl = document.getElementById('hdr-plan-summary');
+    if (planSummaryEl) {
+      const plan = this.season.trainingPlan;
+      const alreadyDone =
+        this.season.trainingSettledWeek === this.season.week &&
+        this.season.lastTrainingReport?.season === this.season.season;
+      const activeCount = this.season.roster.filter((p) => (plan.assignments[p.id] ?? 'rest') !== 'rest').length;
+      const restCount = Math.max(0, this.season.roster.length - activeCount);
+      if (alreadyDone) {
+        planSummaryEl.textContent = '本轮训练已结算 · 待赛中';
+        planSummaryEl.className = 'telemetry-value text-accent';
+      } else if (plan.inheritedFromWeek !== null) {
+        planSummaryEl.textContent = `沿用第 ${plan.inheritedFromWeek} 轮 · ${activeCount} 人参训`;
+        planSummaryEl.className = 'telemetry-value text-gold';
+      } else {
+        planSummaryEl.textContent = `${activeCount} 人参训 · ${restCount} 人休整`;
+        planSummaryEl.className = 'telemetry-value text-accent';
+      }
     }
 
     const coinsEl = document.getElementById('hdr-coins');
@@ -785,9 +1002,15 @@ class FootballManagerApp {
       coinsEl.classList.toggle('text-danger', this.season.coins < 0);
     }
 
+    const soundBtn = document.getElementById('btn-sound-toggle');
+    if (soundBtn) {
+      soundBtn.textContent = `音效：${this.settings.soundEnabled ? '开' : '关'}`;
+      soundBtn.classList.toggle('is-on', this.settings.soundEnabled);
+    }
+
     const stamBtn = document.getElementById('btn-stamina-toggle');
     if (stamBtn) {
-      stamBtn.textContent = `体能系统：${this.settings.staminaEnabled ? '开' : '关'}`;
+      stamBtn.textContent = `体能：${this.settings.staminaEnabled ? '开' : '关'}`;
       stamBtn.classList.toggle('is-on', this.settings.staminaEnabled);
     }
     const squadToggle = document.getElementById('toggle-stamina-module') as HTMLInputElement | null;
@@ -795,519 +1018,502 @@ class FootballManagerApp {
   }
 
   // --------------------------------------------------------------------------
-  // TAB 1: TRAINING GROUND (3 VENUES + REAL SCENARIO PREVIEW & EXECUTION)
+  // TAB 1: SPATIAL DRAG-AND-DROP DAILY TRAINING BOARD (All 4 Zones Live)
   // --------------------------------------------------------------------------
 
-  private buildCurrentTrainingRequest(): TrainingRequest | null {
-    if (this.trainingVenue === 'pair_chemistry') {
-      if (!this.pairSlotA || !this.pairSlotB) return null;
-      return {
-        venue: 'pair_chemistry',
-        playerAId: this.pairSlotA,
-        playerBId: this.pairSlotB,
-        nudgeTeamwork: this.pairNudgeTeamwork,
-      };
-    }
-    if (this.trainingVenue === 'solo_drill') {
-      if (!this.soloPlayerId) return null;
-      return {
-        venue: 'solo_drill',
-        playerId: this.soloPlayerId,
-        mode: this.soloMode,
-        targetStats: this.soloMode === 'stat' ? this.soloTargetStats : undefined,
-        styleAxis: this.soloMode === 'style' ? this.soloStyleAxis : undefined,
-        styleDirection: this.soloMode === 'style' ? this.soloStyleDir : undefined,
-      };
-    }
-    const starters = getActiveStarters(this.season);
-    if (starters.length < 5) return null;
-    return {
-      venue: 'team_scrimmage',
-      playerIds: starters.map((p) => p.id),
-      formation: this.teamScrimmageFormation,
-    };
-  }
-
-  private refreshTrainingPreview(): void {
-    this.syncDefaultTrainingSelections();
-    const req = this.buildCurrentTrainingRequest();
-    if (!req) {
-      this.currentPreview = null;
-      this.drillPlayback.frames = [];
+  private handleMovePlayerToZone(playerId: PlayerId, targetZone: TrainingZoneId): void {
+    const prevZone = this.season.trainingPlan.assignments[playerId] ?? 'rest';
+    if (prevZone === targetZone) {
+      this.inspectedPlayerId = playerId;
+      this.renderTrainingView();
       return;
     }
 
-    const preview = previewTrainingSession(this.season, req, this.getTrainingConfig(), BRAIN_OVERRIDES);
-    this.currentPreview = preview;
-
-    if (!this.drillPlayback.isExecutedResult) {
-      this.loadDrillFrames(preview.previewFrames, preview.previewEvents, preview.previewResult?.finalState.players.map((r) => r.player) ?? []);
+    const res = movePlayerToTrainingZone(this.season, playerId, targetZone, this.getTrainingConfig());
+    if (!res.ok) {
+      this.showToast(res.reason ?? '无法移动到该场地');
+      return;
     }
+
+    const movedPlayer = res.state.roster.find((p) => p.id === playerId);
+    const evictedPlayer = res.evictedPlayerId
+      ? res.state.roster.find((p) => p.id === res.evictedPlayerId)
+      : null;
+
+    this.season = res.state;
+    this.inspectedPlayerId = playerId;
+    this.saveSeason();
+    this.refreshTrainingPreview();
+    this.renderHeader();
+    this.renderTrainingView();
+
+    if (evictedPlayer && movedPlayer) {
+      this.showToast(`${movedPlayer.name} 已进入${ZONE_LABELS[targetZone]}（${evictedPlayer.name} 移回休整区）`);
+    } else if (movedPlayer && targetZone !== 'rest') {
+      this.showToast(`${movedPlayer.name} 已分配至${ZONE_LABELS[targetZone]}`);
+    }
+  }
+
+  private refreshTrainingPreview(force = false): void {
+    this.sanitizeTrainingSelections();
+    const pairPlayers = getPlayersInTrainingZone(this.season, 'pair');
+    if (pairPlayers.length !== 2) {
+      this.lastPairPreviewKey = '';
+      this.drillPlayback.frames = [];
+      this.drillPlayback.events = [];
+      this.drillPlayback.playersMeta = [];
+      this.drillPlayback.frameIdx = 0;
+      this.drillPlayback.playing = false;
+      this.updateDrillPlayButton();
+      return;
+    }
+
+    const [pA, pB] = pairPlayers;
+    const key = `${this.season.season}_${this.season.week}_${pA.id}_${pB.id}_${this.season.trainingPlan.pairNudgeTeamwork}`;
+    if (!force && key === this.lastPairPreviewKey && this.drillPlayback.frames.length > 0) {
+      return;
+    }
+    this.lastPairPreviewKey = key;
+
+    const preview = previewTrainingSession(
+      this.season,
+      {
+        venue: 'pair_chemistry',
+        playerAId: pA.id,
+        playerBId: pB.id,
+        nudgeTeamwork: this.season.trainingPlan.pairNudgeTeamwork,
+      },
+      this.getTrainingConfig(),
+      BRAIN_OVERRIDES,
+    );
+
+    this.loadDrillFrames(
+      preview.previewFrames,
+      preview.previewEvents,
+      preview.previewResult?.finalState.players.map((r) => r.player) ?? [],
+    );
   }
 
   private loadDrillFrames(frames: MatchFrame[], events: MatchEvent[], allSimPlayers: Player[]): void {
     this.drillPlayback.frames = frames;
     this.drillPlayback.events = events;
-    this.drillPlayback.frameIdx = Math.min(frames.length - 1, 12);
+    this.drillPlayback.frameIdx = Math.min(Math.max(0, frames.length - 1), 12);
     this.drillPlayback.playing = frames.length > 1;
     this.drillPlayback.accumMs = 0;
-
-    // Separate home/away player references by canonical slot mapping from preview result
     this.drillPlayback.playersMeta = allSimPlayers;
     this.updateDrillPlayButton();
   }
 
-  private handleExecuteTraining(): void {
-    const req = this.buildCurrentTrainingRequest();
-    if (!req) return;
+  private localizeTrainingHighlight(line: string): string {
+    let out = line;
+    for (const [k, zh] of Object.entries(STAT_LABELS)) {
+      out = out.replace(new RegExp(`\\b${k}\\b`, 'g'), zh);
+    }
+    for (const [k, zh] of Object.entries(STYLE_LABELS)) {
+      out = out.replace(new RegExp(`\\b${k}\\b`, 'g'), zh);
+    }
+    return out;
+  }
 
-    const exec = runTrainingSession(this.season, req, this.getTrainingConfig(), BRAIN_OVERRIDES);
-    if (!exec.ok || !exec.summary) {
-      this.showToast(exec.error ?? '当前无法执行训练');
+  private handleConfirmTrainingAndKickoff(): void {
+    if (this.season.phase === 'OFFSEASON') {
+      this.switchView('league');
       return;
     }
 
-    this.season = exec.state;
-    this.saveSeason();
+    const alreadySettled =
+      this.season.trainingSettledWeek === this.season.week &&
+      this.season.lastTrainingReport?.season === this.season.season;
 
-    // Load the ACTUAL executed drill frames for live replay!
-    this.drillPlayback.isExecutedResult = true;
-    this.drillPlayback.lastExecSummary = exec.summary;
-    const simPlayers = exec.result?.finalState.players.map((r) => r.player) ?? [];
-    this.loadDrillFrames(exec.frames, exec.events, simPlayers);
-    this.drillPlayback.frameIdx = 0;
-    this.drillPlayback.playing = true;
-
-    // Toast concrete outcome
-    const s = exec.summary;
-    if (s.venue === 'pair_chemistry') {
-      this.showToast(
-        `双人特训完成！3 组演练助攻破门 ${s.assistedGoals ?? 0} 次 · 默契 Lv.${s.chemistryLevelAfter ?? 1} (+${Math.round((s.chemistryDelta ?? 0) * 100)}%)`,
-      );
-    } else if (s.venue === 'solo_drill') {
-      if (s.soloStyleDelta) {
-        this.showToast(`个人专项完成！${STYLE_LABELS[s.soloStyleDelta.axis]} 已调整`);
-      } else {
-        const gained = Object.entries(s.soloStatDeltas ?? {})
-          .map(([k, v]) => `${STAT_LABELS[k] ?? k}+${v}`)
-          .join(' ');
-        this.showToast(`个人专项完成！${gained || '训练达标'}`);
-      }
-    } else {
-      this.showToast(
-        `全队合练完成！${s.formation} 熟练度提升至 ${Math.round((s.masteryAfter ?? 0) * 100)}%`,
-      );
+    if (!alreadySettled) {
+      const exec = runDailyTrainingPlan(this.season, this.getTrainingConfig(), BRAIN_OVERRIDES);
+      this.season = exec.state;
+      this.saveSeason();
+      const firstHl = this.localizeTrainingHighlight(exec.report.highlights[0] ?? '今日训练已结算');
+      this.showToast(`今日训练结算完成 · ${firstHl}`);
     }
 
-    this.currentPreview = previewTrainingSession(this.season, req, this.getTrainingConfig(), BRAIN_OVERRIDES);
-    this.renderHeader();
-    this.renderTrainingView();
+    if (!this.matchSession || this.matchSession.mode === 'exhibition') {
+      this.startLeagueMatch();
+    }
+    this.switchView('match');
   }
 
-  private renderTrainingView(): void {
-    // Venue active tabs
-    const venueKeyMap: Record<TrainingVenueId, string> = {
-      solo_drill: 'solo',
-      pair_chemistry: 'pair',
-      team_scrimmage: 'team',
-    };
-    const curKey = venueKeyMap[this.trainingVenue];
-    document.querySelectorAll<HTMLButtonElement>('.venue-tab[data-venue]').forEach((btn) => {
-      const act = btn.dataset.venue === curKey;
-      btn.classList.toggle('is-active', act);
-      btn.setAttribute('aria-selected', String(act));
-    });
+  private renderDraggablePlayerCard(
+    p: Player,
+    idx: number,
+    zone: TrainingZoneId,
+    opts: { compact?: boolean; showRemove?: boolean; extraHtml?: string } = {},
+  ): string {
+    const role = this.getPlayerRole(p);
+    const stamPct = Math.round(p.preMatchFitness * 100);
+    const inspected = p.id === this.inspectedPlayerId;
+    const isCompact = opts.compact ?? false;
+    const showRemove = opts.showRemove ?? zone !== 'rest';
 
-    this.renderTrainingLeftPanel();
-    this.renderTrainingStageChrome();
-    this.renderTrainingInspector();
-    this.renderTrainingCanvas();
-  }
-
-  private renderTrainingLeftPanel(): void {
-    const dockEl = document.getElementById('training-pair-dock');
-    const colLabel = document.getElementById('roster-col-label');
-    if (colLabel) {
-      colLabel.textContent = this.settings.staminaEnabled ? '决策流派 / 体力' : '决策流派';
-    }
-
-    if (dockEl) {
-      if (this.trainingVenue === 'pair_chemistry') {
-        const pA = this.season.roster.find((p) => p.id === this.pairSlotA) ?? null;
-        const pB = this.season.roster.find((p) => p.id === this.pairSlotB) ?? null;
-        const chem = pA && pB ? getPairChem(this.season.pairChemistry, pA.id, pB.id) : 0;
-        const lv = getPairChemistryLevel(chem);
-        const pct = Math.min(100, Math.round(chem * 100));
-        const selectedCount = (pA ? 1 : 0) + (pB ? 1 : 0);
-
-        dockEl.innerHTML = `
-          <div class="panel-head">
-            <h2 class="panel-title">参训搭档</h2>
-            <span class="text-gold num fw-700">已选 ${selectedCount} / 2</span>
-          </div>
-          <div class="pair-slots">
-            ${
-              pA
-                ? `<div class="pair-slot-card">
-                    <div class="pair-slot-top">
-                      <span class="num">A · #${this.getShirtNumber(pA, 1)} ${this.getPlayerRole(pA)}</span>
-                      <button class="pair-slot-remove" data-clear-slot="A" type="button" aria-label="移出搭档 A"><svg width="11" height="11"><use href="#icon-close"></use></svg></button>
-                    </div>
-                    <div class="pair-slot-bottom">
-                      <span class="pair-slot-name">${pA.name}</span>
-                      <span class="pair-slot-school" style="color:${SCHOOL_META[pA.brainSpecies].fg}">${SCHOOL_META[pA.brainSpecies].label}</span>
-                    </div>
-                  </div>`
-                : `<div class="pair-slot-card is-empty">点选外场球员 A</div>`
-            }
-            <div class="pair-connector"></div>
-            ${
-              pB
-                ? `<div class="pair-slot-card">
-                    <div class="pair-slot-top">
-                      <span class="num">B · #${this.getShirtNumber(pB, 2)} ${this.getPlayerRole(pB)}</span>
-                      <button class="pair-slot-remove" data-clear-slot="B" type="button" aria-label="移出搭档 B"><svg width="11" height="11"><use href="#icon-close"></use></svg></button>
-                    </div>
-                    <div class="pair-slot-bottom">
-                      <span class="pair-slot-name">${pB.name}</span>
-                      <span class="pair-slot-school" style="color:${SCHOOL_META[pB.brainSpecies].fg}">${SCHOOL_META[pB.brainSpecies].label}</span>
-                    </div>
-                  </div>`
-                : `<div class="pair-slot-card is-empty">点选外场球员 B</div>`
-            }
-          </div>
-          <div class="pair-chem-strip">
-            <div class="pair-chem-head">
-              <span class="text-gold fw-700">当前搭档默契 · Lv.${lv}</span>
-              <span class="text-muted num">${pct}%</span>
-            </div>
-            <div class="progress-track"><div class="progress-fill" style="width:${Math.max(8, pct)}%"></div></div>
-          </div>
-        `;
-
-        dockEl.querySelectorAll<HTMLButtonElement>('[data-clear-slot]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            if (btn.dataset.clearSlot === 'A') this.pairSlotA = null;
-            else this.pairSlotB = null;
-            this.drillPlayback.isExecutedResult = false;
-            this.refreshTrainingPreview();
-            this.renderTrainingView();
-          });
-        });
-      } else if (this.trainingVenue === 'solo_drill') {
-        const p = this.season.roster.find((r) => r.id === this.soloPlayerId) ?? this.season.roster[0];
-        const keys = p.position === 'GK' ? (GK_STAT_KEYS as readonly string[]) : (OUTFIELD_STAT_KEYS as readonly string[]);
-        dockEl.innerHTML = `
-          <div class="panel-head">
-            <h2 class="panel-title">个人专项对象</h2>
-            <span class="text-accent fw-700">${p.name} · ${this.getPlayerRole(p)}</span>
-          </div>
-          <div class="venue-subcontrols">
-            <div class="mini-seg">
-              <button class="mini-seg-btn ${this.soloMode === 'stat' ? 'is-active' : ''}" data-solo-mode="stat" type="button">专项属性 (+2~3)</button>
-              <button class="mini-seg-btn ${this.soloMode === 'style' ? 'is-active' : ''}" data-solo-mode="style" type="button" ${p.position === 'GK' ? 'disabled' : ''}>球风微调</button>
-            </div>
-            ${
-              this.soloMode === 'stat'
-                ? `<div class="chip-grid">${keys
-                    .map((k) => {
-                      const room = getAvailableGrowthHeadroom(p, k);
-                      const sel = this.soloTargetStats.includes(k);
-                      return `<button class="stat-chip ${sel ? 'is-selected' : ''}" data-solo-stat="${k}" ${room <= 0 ? 'disabled' : ''} type="button">${STAT_LABELS[k]} ${room > 0 ? `+${Math.min(3, room)}` : '上限'}</button>`;
-                    })
-                    .join('')}</div>`
-                : `<div class="chip-grid">${(['verticality', 'teamwork', 'aggression', 'forwardRuns'] as const)
-                    .map(
-                      (ax) =>
-                        `<button class="stat-chip ${this.soloStyleAxis === ax ? 'is-selected' : ''}" data-solo-axis="${ax}" type="button">${STYLE_LABELS[ax]}</button>`,
-                    )
-                    .join('')}
-                  </div>
-                  <div class="mini-seg">
-                    <button class="mini-seg-btn ${this.soloStyleDir === -1 ? 'is-active' : ''}" data-solo-dir="-1" type="button">← 左移 -0.12</button>
-                    <button class="mini-seg-btn ${this.soloStyleDir === 1 ? 'is-active' : ''}" data-solo-dir="1" type="button">右移 +0.12 →</button>
-                  </div>`
-            }
-          </div>
-        `;
-
-        dockEl.querySelectorAll<HTMLButtonElement>('[data-solo-mode]').forEach((b) => {
-          b.addEventListener('click', () => {
-            this.soloMode = b.dataset.soloMode as SoloFocusMode;
-            this.drillPlayback.isExecutedResult = false;
-            this.refreshTrainingPreview();
-            this.renderTrainingView();
-          });
-        });
-        dockEl.querySelectorAll<HTMLButtonElement>('[data-solo-stat]').forEach((b) => {
-          b.addEventListener('click', () => {
-            const k = b.dataset.soloStat!;
-            this.soloTargetStats = [k];
-            this.drillPlayback.isExecutedResult = false;
-            this.refreshTrainingPreview();
-            this.renderTrainingView();
-          });
-        });
-        dockEl.querySelectorAll<HTMLButtonElement>('[data-solo-axis]').forEach((b) => {
-          b.addEventListener('click', () => {
-            this.soloStyleAxis = b.dataset.soloAxis as keyof PlaystyleZ;
-            this.drillPlayback.isExecutedResult = false;
-            this.refreshTrainingPreview();
-            this.renderTrainingView();
-          });
-        });
-        dockEl.querySelectorAll<HTMLButtonElement>('[data-solo-dir]').forEach((b) => {
-          b.addEventListener('click', () => {
-            this.soloStyleDir = Number(b.dataset.soloDir) as 1 | -1;
-            this.drillPlayback.isExecutedResult = false;
-            this.refreshTrainingPreview();
-            this.renderTrainingView();
-          });
-        });
-      } else {
-        const curM = Math.round((this.season.formationMastery[this.teamScrimmageFormation] ?? 0) * 100);
-        dockEl.innerHTML = `
-          <div class="panel-head">
-            <h2 class="panel-title">全队合练阵型</h2>
-            <span class="text-accent num fw-700">熟练度 ${curM}%</span>
-          </div>
-          <div class="chip-grid">
-            ${(['1-2-1', '2-2', '2-1-1', '3-1'] as FormationId[])
-              .map(
-                (fid) =>
-                  `<button class="stat-chip ${this.teamScrimmageFormation === fid ? 'is-selected' : ''}" data-scrim-form="${fid}" type="button">${FORMATION_LABELS[fid]} (${Math.round((this.season.formationMastery[fid] ?? 0) * 100)}%)</button>`,
-              )
-              .join('')}
-          </div>
-          <div class="pair-chem-strip">
-            <div class="progress-track"><div class="progress-fill progress-fill--accent" style="width:${Math.max(8, curM)}%"></div></div>
-          </div>
-        `;
-        dockEl.querySelectorAll<HTMLButtonElement>('[data-scrim-form]').forEach((b) => {
-          b.addEventListener('click', () => {
-            this.teamScrimmageFormation = b.dataset.scrimForm as FormationId;
-            this.drillPlayback.isExecutedResult = false;
-            this.refreshTrainingPreview();
-            this.renderTrainingView();
-          });
-        });
-      }
-    }
-
-    // Roster list (Starters + Bench)
-    const starters = getActiveStarters(this.season);
-    const starterIds = new Set(starters.map((p) => p.id));
-    const bench = this.season.roster.filter((p) => !starterIds.has(p.id));
-    const trainedSet = new Set(this.season.training.participantsThisWeek);
-
-    const renderRow = (p: Player, idx: number): string => {
-      const role = this.getPlayerRole(p);
-      const stamPct = Math.round(p.preMatchFitness * 100);
-      let slotTag = '';
-      let isSelected = false;
-
-      if (this.trainingVenue === 'pair_chemistry') {
-        if (p.id === this.pairSlotA) {
-          slotTag = 'A';
-          isSelected = true;
-        } else if (p.id === this.pairSlotB) {
-          slotTag = 'B';
-          isSelected = true;
-        }
-      } else if (this.trainingVenue === 'solo_drill') {
-        isSelected = p.id === this.soloPlayerId;
-        if (isSelected) slotTag = '练';
-      } else {
-        isSelected = starterIds.has(p.id);
-      }
-
-      const alreadyTrained = trainedSet.has(p.id);
+    if (zone === 'team') {
       return `
-        <button class="roster-row ${isSelected ? 'is-selected' : ''}" data-train-pick="${p.id}" type="button">
-          <div class="roster-row-top">
+        <div class="drag-player-card drag-player-card--team ${inspected ? 'is-inspected' : ''}" draggable="true" data-drag-player="${p.id}" data-player-zone="team">
+          <div class="drag-card-top">
+            <span class="drag-grip" aria-hidden="true"><svg width="9" height="13"><use href="#icon-grip"></use></svg></span>
             <span class="pos-badge ${this.getPosBadgeClass(role)}">${role}</span>
-            <span class="roster-name">${p.name}</span>
-            <span class="roster-num num">#${this.getShirtNumber(p, idx + 1)}</span>
-            <span class="roster-row-right">
-              ${renderSchoolBadgeHtml(p.brainSpecies)}
-              ${slotTag ? `<span class="slot-tag">${slotTag}</span>` : ''}
+            <span class="drag-card-name">${p.name}</span>
+            <span class="drag-card-actions">
+              <button class="card-remove-btn" data-remove-to-rest="${p.id}" type="button" title="移回休整区" aria-label="移回休整区"><svg width="11" height="11"><use href="#icon-close"></use></svg></button>
             </span>
           </div>
-          <div class="roster-row-bottom">
-            <span class="roster-archetype">${p.archetypeTag}${alreadyTrained ? ' · 本周已练' : ''}</span>
+          <div class="drag-card-meta">
+            ${renderSchoolBadgeHtml(p.brainSpecies)}
             ${
               this.settings.staminaEnabled
                 ? `<span class="stamina-mini">
                     <span class="stamina-bar"><span class="stamina-bar-fill" style="width:${stamPct}%;background:${this.getStaminaColor(stamPct)}"></span></span>
                     <span class="stamina-pct num">${stamPct}%</span>
                   </span>`
-                : `<span class="stamina-pct num text-muted">总评 ${getPlayerOverall(p)}</span>`
+                : `<span class="stamina-pct num text-muted">评 ${getPlayerOverall(p)}</span>`
             }
           </div>
-        </button>
+        </div>
       `;
-    };
+    }
 
-    const startersEl = document.getElementById('training-starters-list');
-    const benchEl = document.getElementById('training-bench-list');
-    if (startersEl) startersEl.innerHTML = starters.map(renderRow).join('');
-    if (benchEl) benchEl.innerHTML = bench.map((p, i) => renderRow(p, i + 10)).join('');
-
-    document.querySelectorAll<HTMLButtonElement>('[data-train-pick]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const pid = btn.dataset.trainPick!;
-        const pl = this.season.roster.find((r) => r.id === pid);
-        if (!pl) return;
-        this.inspectedPlayerId = pid;
-
-        if (this.trainingVenue === 'pair_chemistry') {
-          if (pl.position === 'GK') {
-            this.showToast('双人配合场仅支持外场球员配对');
-          } else if (pid === this.pairSlotA || pid === this.pairSlotB) {
-            // Focus inspector on clicked paired player
-          } else if (!this.pairSlotA) {
-            this.pairSlotA = pid;
-          } else if (!this.pairSlotB) {
-            this.pairSlotB = pid;
-          } else {
-            this.pairSlotB = pid;
+    return `
+      <div class="drag-player-card ${isCompact ? 'drag-player-card--compact' : ''} ${inspected ? 'is-inspected' : ''}" draggable="true" data-drag-player="${p.id}" data-player-zone="${zone}">
+        <div class="drag-card-top">
+          <span class="drag-grip" aria-hidden="true"><svg width="10" height="14"><use href="#icon-grip"></use></svg></span>
+          <span class="pos-badge ${this.getPosBadgeClass(role)}">${role}</span>
+          <span class="drag-card-name">${p.name}</span>
+          <span class="roster-num num">#${this.getShirtNumber(p, idx + 1)}</span>
+          <span class="drag-card-actions">
+            ${renderSchoolBadgeHtml(p.brainSpecies)}
+            ${
+              showRemove
+                ? `<button class="card-remove-btn" data-remove-to-rest="${p.id}" type="button" title="移回休整区" aria-label="移回休整区"><svg width="11" height="11"><use href="#icon-close"></use></svg></button>`
+                : ''
+            }
+          </span>
+        </div>
+        <div class="drag-card-meta">
+          <span class="roster-archetype">${p.archetypeTag}${zone === 'rest' && this.settings.staminaEnabled ? ` · <span class="text-accent">+${Math.round(WEEKLY_REST_RECOVERY * 100)}%</span>` : ''}</span>
+          ${
+            this.settings.staminaEnabled
+              ? `<span class="stamina-mini">
+                  <span class="stamina-bar"><span class="stamina-bar-fill" style="width:${stamPct}%;background:${this.getStaminaColor(stamPct)}"></span></span>
+                  <span class="stamina-pct num">${stamPct}%</span>
+                </span>`
+              : `<span class="stamina-pct num text-muted">评 ${getPlayerOverall(p)}</span>`
           }
-        } else if (this.trainingVenue === 'solo_drill') {
-          this.soloPlayerId = pid;
-          this.ensureValidSoloStatSelection();
+        </div>
+        ${opts.extraHtml ?? ''}
+      </div>
+    `;
+  }
+
+  private renderSoloFocusSelectHtml(p: Player): string {
+    const focus: SoloPlayerFocus = this.season.trainingPlan.soloFocus[p.id] ?? { mode: 'stat' };
+    const statKeys = p.position === 'GK' ? (GK_STAT_KEYS as readonly string[]) : (OUTFIELD_STAT_KEYS as readonly string[]);
+    const defaultKey = statKeys.find((k) => getAvailableGrowthHeadroom(p, k) > 0) ?? statKeys[0];
+
+    const currentValue =
+      focus.mode === 'style' && p.position === 'OUTFIELD' && focus.styleAxis && focus.styleDirection
+        ? `style:${focus.styleAxis}:${focus.styleDirection}`
+        : `stat:${focus.targetStat && statKeys.includes(focus.targetStat) ? focus.targetStat : defaultKey}`;
+
+    const statOptions = statKeys
+      .map((k) => {
+        const room = getAvailableGrowthHeadroom(p, k);
+        const val = `stat:${k}`;
+        const label = room > 0 ? `属性 · ${STAT_LABELS[k] ?? k} (+${Math.min(3, room)})` : `属性 · ${STAT_LABELS[k] ?? k} (已上限)`;
+        return `<option value="${val}" ${currentValue === val ? 'selected' : ''} ${room <= 0 ? 'disabled' : ''}>${label}</option>`;
+      })
+      .join('');
+
+    const styleOptions =
+      p.position === 'OUTFIELD'
+        ? `<optgroup label="球风倾向微调">${SOLO_STYLE_OPTIONS.map((opt) => {
+            const val = `style:${opt.axis}:${opt.dir}`;
+            return `<option value="${val}" ${currentValue === val ? 'selected' : ''}>${opt.label}</option>`;
+          }).join('')}</optgroup>`
+        : '';
+
+    return `
+      <div class="solo-focus-row">
+        <select class="solo-focus-select" data-solo-focus-player="${p.id}" aria-label="${p.name}个人专项方向">
+          <optgroup label="专项属性成长">${statOptions}</optgroup>
+          ${styleOptions}
+        </select>
+      </div>
+    `;
+  }
+
+  private bindTrainingBoardCardEvents(): void {
+    document.querySelectorAll<HTMLElement>('[data-drag-player]').forEach((card) => {
+      const pid = card.dataset.dragPlayer!;
+
+      card.addEventListener('dragstart', (ev) => {
+        this.draggingPlayerId = pid;
+        card.classList.add('is-dragging');
+        if (ev.dataTransfer) {
+          ev.dataTransfer.setData('text/plain', pid);
+          ev.dataTransfer.effectAllowed = 'move';
         }
-        this.drillPlayback.isExecutedResult = false;
-        this.refreshTrainingPreview();
+      });
+
+      card.addEventListener('dragend', () => {
+        this.draggingPlayerId = null;
+        card.classList.remove('is-dragging');
+        document.querySelectorAll<HTMLElement>('[data-drop-zone]').forEach((z) => {
+          z.classList.remove('is-drag-over', 'is-drag-invalid');
+        });
+      });
+
+      card.addEventListener('click', (ev) => {
+        const target = ev.target as HTMLElement | null;
+        if (target?.closest('[data-remove-to-rest]') || target?.closest('select')) return;
+        this.inspectedPlayerId = pid;
         this.renderTrainingView();
       });
     });
 
-    const hintEl = document.getElementById('training-roster-hint');
-    if (hintEl) {
-      hintEl.textContent =
-        this.trainingVenue === 'pair_chemistry'
-          ? '点击上方 × 移出搭档，再点选名单替换外场球员'
-          : this.trainingVenue === 'solo_drill'
-            ? '点选任意球员切换专项对象 · 成长受零和偏科约束'
-            : '全队合练由当前首发 5 人出战 · 可在「阵容战术」换首发';
-    }
+    document.querySelectorAll<HTMLButtonElement>('[data-remove-to-rest]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const pid = btn.dataset.removeToRest!;
+        this.handleMovePlayerToZone(pid, 'rest');
+      });
+    });
+
+    document.querySelectorAll<HTMLSelectElement>('[data-solo-focus-player]').forEach((sel) => {
+      sel.addEventListener('mousedown', (ev) => ev.stopPropagation());
+      sel.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        this.inspectedPlayerId = sel.dataset.soloFocusPlayer!;
+      });
+      sel.addEventListener('change', () => {
+        const pid = sel.dataset.soloFocusPlayer!;
+        const val = sel.value;
+        let nextFocus: SoloPlayerFocus;
+        if (val.startsWith('style:')) {
+          const [, axis, dirStr] = val.split(':');
+          nextFocus = {
+            mode: 'style',
+            styleAxis: axis as keyof PlaystyleZ,
+            styleDirection: Number(dirStr) === -1 ? -1 : 1,
+          };
+        } else {
+          const statKey = val.replace('stat:', '');
+          nextFocus = { mode: 'stat', targetStat: statKey };
+        }
+        const res = setSoloPlayerFocus(this.season, pid, nextFocus);
+        if (!res.ok) {
+          this.showToast(res.reason ?? '无法更新专项方向');
+          return;
+        }
+        this.season = res.state;
+        this.inspectedPlayerId = pid;
+        this.saveSeason();
+        this.renderHeader();
+        this.renderTrainingView();
+      });
+    });
   }
 
-  private renderTrainingStageChrome(): void {
-    const titleEl = document.getElementById('drill-title');
-    const goalEl = document.getElementById('drill-goal');
-    const modeTextEl = document.getElementById('drill-mode-text');
-    const modeDot = document.querySelector('#drill-mode-pill .state-dot');
-    const opp = this.getNextOpponent();
+  private renderTrainingView(): void {
+    this.sanitizeTrainingSelections();
+    const plan = this.season.trainingPlan;
+    const restPlayers = getPlayersInTrainingZone(this.season, 'rest');
+    const pairPlayers = getPlayersInTrainingZone(this.season, 'pair');
+    const soloPlayers = getPlayersInTrainingZone(this.season, 'solo');
+    const teamPlayers = getPlayersInTrainingZone(this.season, 'team');
 
-    if (this.trainingVenue === 'pair_chemistry') {
-      if (titleEl) titleEl.textContent = '边锋内切 · 肋部斜塞';
-      if (goalEl) goalEl.textContent = '3×8 秒 2v2+GK 纯助攻破门检验';
-    } else if (this.trainingVenue === 'solo_drill') {
-      const p = this.season.roster.find((r) => r.id === this.soloPlayerId);
-      if (titleEl) titleEl.textContent = p?.position === 'GK' ? '门线反应扑救专项' : '单兵突破与终结专项';
-      if (goalEl) goalEl.textContent = '8 秒结果检验 · 达标额外 +1 属性';
-    } else {
-      if (titleEl) titleEl.textContent = `${FORMATION_LABELS[this.teamScrimmageFormation]} 5v5 队内合练`;
-      if (goalEl) goalEl.textContent = '15 秒实景对抗 · 降低阵型切换延迟';
+    // 1. Left Column: Rest & Recovery Drop-Zone
+    const restSub = document.getElementById('rest-zone-sub');
+    if (restSub) {
+      restSub.textContent = this.settings.staminaEnabled
+        ? `拖拽球员到右侧场地 · 休整恢复 +${Math.round(WEEKLY_REST_RECOVERY * 100)}%`
+        : '拖拽球员到右侧场地 · 体能模块已关闭';
     }
+    const restCount = document.getElementById('rest-zone-count');
+    if (restCount) restCount.textContent = `${restPlayers.length} 人`;
 
-    if (modeTextEl && modeDot) {
-      if (this.drillPlayback.isExecutedResult) {
-        modeTextEl.textContent = '本次特训实景回放 · 已结算';
-        modeDot.className = 'state-dot state-dot--accent';
+    const restList = document.getElementById('training-rest-list');
+    if (restList) {
+      if (restPlayers.length === 0) {
+        restList.innerHTML = `<div class="empty-drop-slot" style="margin-top:8px">全员已安排训练 · 拖回此处即可安排休整</div>`;
       } else {
-        modeTextEl.textContent = '战术预演 · 不消耗槽位';
-        modeDot.className = 'state-dot state-dot--gold';
+        restList.innerHTML = restPlayers
+          .map((p, idx) => this.renderDraggablePlayerCard(p, idx, 'rest', { showRemove: false }))
+          .join('');
       }
     }
 
-    const matchupEl = document.getElementById('rationale-matchup');
-    const speciesEl = document.getElementById('rationale-species');
-    if (matchupEl) {
-      matchupEl.textContent = opp
-        ? `下轮对手 ${opp.name}（${FORMATION_LABELS[opp.formation]}），针对性演练可直接兑现到比赛日`
-        : '赛季末段演练，为下赛季阵容磨合提前积累默契与熟练度';
-    }
-    if (speciesEl) {
-      if (this.trainingVenue === 'pair_chemistry') {
-        const pA = this.season.roster.find((p) => p.id === this.pairSlotA);
-        const pB = this.season.roster.find((p) => p.id === this.pairSlotB);
-        speciesEl.textContent =
-          pA && pB
-            ? `${SCHOOL_META[pA.brainSpecies].label}（${pA.name}）× ${SCHOOL_META[pB.brainSpecies].label}（${pB.name}）· 仅以真实助攻破门结算`
-            : '选择两位外场球员组成配合搭档';
+    // 2. Hero Station: Pair Chemistry (2v2 + GK)
+    const pA = pairPlayers[0] ?? null;
+    const pB = pairPlayers[1] ?? null;
+    const pairCount = document.getElementById('pair-zone-count');
+    if (pairCount) pairCount.textContent = `${pairPlayers.length} / ${ZONE_CAPS.pair}`;
+
+    const pairNudgeChk = document.getElementById('chk-pair-nudge-board') as HTMLInputElement | null;
+    if (pairNudgeChk) pairNudgeChk.checked = plan.pairNudgeTeamwork;
+
+    const chemBadge = document.getElementById('pair-chem-badge');
+    if (chemBadge) {
+      if (pA && pB) {
+        const chem = getPairChem(this.season.pairChemistry, pA.id, pB.id);
+        const lv = getPairChemistryLevel(chem);
+        chemBadge.textContent = `默契 Lv.${lv} · ${Math.round(chem * 100)}%`;
       } else {
-        speciesEl.textContent = '统一 60Hz 物理引擎演练，零刷分奖励，纯粹以真实场上表现结算';
+        chemBadge.textContent = '待配对 2 名外场';
       }
     }
 
+    const pairEmptyOverlay = document.getElementById('pair-canvas-empty');
+    if (pairEmptyOverlay) {
+      pairEmptyOverlay.hidden = pairPlayers.length === 2;
+      if (pairPlayers.length === 1) {
+        pairEmptyOverlay.innerHTML = `<span>已放入 ${pA!.name} · 再拖入 1 名外场球员即可开启 2v2 默契演练</span>`;
+      } else if (pairPlayers.length === 0) {
+        pairEmptyOverlay.innerHTML = `<span>将 2 名外场球员拖入此处，开启 2v2 默契演练</span>`;
+      }
+    }
+
+    const pairSlots = document.getElementById('pair-assigned-slots');
+    if (pairSlots) {
+      const slotAHtml = pA
+        ? this.renderDraggablePlayerCard(pA, 1, 'pair', { compact: true })
+        : `<div class="empty-drop-slot">拖入外场搭档 A</div>`;
+      const slotBHtml = pB
+        ? this.renderDraggablePlayerCard(pB, 2, 'pair', { compact: true })
+        : `<div class="empty-drop-slot">拖入外场搭档 B</div>`;
+      pairSlots.innerHTML = `${slotAHtml}<div class="pair-connector"></div>${slotBHtml}`;
+    }
+
+    // 3. Station 2: Solo Drill (max 2)
+    const soloCount = document.getElementById('solo-zone-count');
+    if (soloCount) soloCount.textContent = `${soloPlayers.length} / ${ZONE_CAPS.solo}`;
+    const soloCostTag = document.getElementById('solo-cost-tag');
+    if (soloCostTag) {
+      soloCostTag.textContent = this.settings.staminaEnabled
+        ? `属性/球风打磨 · 体力 -${Math.round(VENUE_FITNESS_COST.solo_drill * 100)}%`
+        : '属性/球风打磨';
+    }
+
+    const soloSlots = document.getElementById('solo-assigned-slots');
+    if (soloSlots) {
+      const cards: string[] = soloPlayers.map((p, i) =>
+        this.renderDraggablePlayerCard(p, i + 4, 'solo', {
+          compact: true,
+          extraHtml: this.renderSoloFocusSelectHtml(p),
+        }),
+      );
+      while (cards.length < ZONE_CAPS.solo) {
+        cards.push(`<div class="empty-drop-slot">拖入球员进行个人专项打磨</div>`);
+      }
+      soloSlots.innerHTML = cards.join('');
+    }
+
+    // 4. Station 3: Team Scrimmage (up to 5)
+    const teamCount = document.getElementById('team-zone-count');
+    if (teamCount) teamCount.textContent = `${teamPlayers.length} / ${ZONE_CAPS.team}`;
+
+    const curTeamForm = plan.teamFormation;
+    const curMasteryPct = Math.round((this.season.formationMastery[curTeamForm] ?? 0) * 100);
+    const teamMasteryTag = document.getElementById('team-mastery-tag');
+    if (teamMasteryTag) {
+      teamMasteryTag.textContent = `${curTeamForm} 熟练度 ${curMasteryPct}%`;
+    }
+
+    const formBar = document.getElementById('team-formation-pills');
+    if (formBar) {
+      formBar.innerHTML = (['1-2-1', '2-2', '2-1-1', '3-1'] as FormationId[])
+        .map((fid) => {
+          const m = Math.round((this.season.formationMastery[fid] ?? 0) * 100);
+          return `<button class="team-form-pill num ${curTeamForm === fid ? 'is-active' : ''}" data-team-form="${fid}" type="button">${fid} · ${m}%</button>`;
+        })
+        .join('');
+      formBar.querySelectorAll<HTMLButtonElement>('[data-team-form]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const fid = btn.dataset.teamForm as FormationId;
+          this.season = setTeamTrainingFormation(this.season, fid);
+          this.saveSeason();
+          this.renderHeader();
+          this.renderTrainingView();
+        });
+      });
+    }
+
+    const teamSlots = document.getElementById('team-assigned-slots');
+    if (teamSlots) {
+      if (teamPlayers.length === 0) {
+        teamSlots.innerHTML = `<div class="empty-drop-slot empty-drop-slot--wide">拖入 2~5 名球员合练阵型（不足 5 人自动陪练补齐），或点右上「一键拉入首发」</div>`;
+      } else {
+        const cardsHtml = teamPlayers
+          .map((p, i) => this.renderDraggablePlayerCard(p, i + 10, 'team', { compact: true }))
+          .join('');
+        const hintSlot =
+          teamPlayers.length < ZONE_CAPS.team
+            ? `<div class="empty-drop-slot">${teamPlayers.length < 2 ? '至少再拖入 1 人开练' : `还可拖入 ${ZONE_CAPS.team - teamPlayers.length} 人（不足自动陪练）`}</div>`
+            : '';
+        teamSlots.innerHTML = `${cardsHtml}${hintSlot}`;
+      }
+    }
+
+    this.bindTrainingBoardCardEvents();
+    this.renderTrainingInspector();
+    this.renderTrainingCanvas();
     this.updateDrillScrubberDom();
   }
 
   private renderTrainingInspector(): void {
-    const tabsEl = document.getElementById('inspector-player-tabs');
-    const pA = this.season.roster.find((p) => p.id === this.pairSlotA) ?? null;
-    const pB = this.season.roster.find((p) => p.id === this.pairSlotB) ?? null;
-
-    let primary: Player | null = null;
-    let partner: Player | null = null;
-
-    if (this.trainingVenue === 'pair_chemistry') {
-      if (this.inspectedPlayerId !== pA?.id && this.inspectedPlayerId !== pB?.id) {
-        this.inspectedPlayerId = pA?.id ?? pB?.id ?? this.season.roster[0]?.id ?? null;
-      }
-      primary = this.season.roster.find((p) => p.id === this.inspectedPlayerId) ?? pA ?? this.season.roster[0];
-      partner = primary?.id === pA?.id ? pB : pA;
-
-      if (tabsEl) {
-        tabsEl.innerHTML = [pA, pB]
-          .filter((x): x is Player => Boolean(x))
-          .map(
-            (pl) => `
-            <button class="inspector-tab ${pl.id === primary?.id ? 'is-active' : ''}" data-inspect-id="${pl.id}" type="button">
-              ${pl.name} · ${this.getPlayerRole(pl)} ${renderSchoolBadgeHtml(pl.brainSpecies)}
-            </button>
-          `,
-          )
-          .join('');
-        tabsEl.querySelectorAll<HTMLButtonElement>('[data-inspect-id]').forEach((b) => {
-          b.addEventListener('click', () => {
-            this.inspectedPlayerId = b.dataset.inspectId!;
-            this.renderTrainingInspector();
-          });
-        });
-      }
-    } else {
-      primary =
-        this.trainingVenue === 'solo_drill'
-          ? (this.season.roster.find((p) => p.id === this.soloPlayerId) ?? this.season.roster[0])
-          : (this.season.roster.find((p) => p.id === this.inspectedPlayerId) ?? getActiveStarters(this.season)[1] ?? this.season.roster[0]);
-      if (tabsEl && primary) {
-        tabsEl.innerHTML = `
-          <button class="inspector-tab is-active" style="grid-column: 1 / -1" type="button">
-            ${primary.name} · ${this.getPlayerRole(primary)} ${renderSchoolBadgeHtml(primary.brainSpecies)}
-          </button>
-        `;
-      }
-    }
-
+    const plan = this.season.trainingPlan;
+    const primary =
+      this.season.roster.find((p) => p.id === this.inspectedPlayerId) ??
+      getPlayersInTrainingZone(this.season, 'pair')[0] ??
+      this.season.roster[0];
     if (!primary) return;
+
+    const primaryZone: TrainingZoneId = plan.assignments[primary.id] ?? 'rest';
+    const pairPlayers = getPlayersInTrainingZone(this.season, 'pair');
+    const partner =
+      primaryZone === 'pair' && pairPlayers.length === 2
+        ? pairPlayers.find((p) => p.id !== primary.id) ?? null
+        : null;
+
+    // Top player header
+    const headEl = document.getElementById('inspector-player-head');
+    if (headEl) {
+      const role = this.getPlayerRole(primary);
+      headEl.innerHTML = `
+        <div style="display:flex;align-items:center;gap:7px;min-width:0">
+          <span class="pos-badge ${this.getPosBadgeClass(role)}">${role}</span>
+          <strong style="font-size:14.5px;white-space:nowrap">${primary.name}</strong>
+          ${renderSchoolBadgeHtml(primary.brainSpecies)}
+        </div>
+        <span class="section-meta" style="white-space:nowrap">${ZONE_LABELS[primaryZone]}</span>
+      `;
+    }
 
     const budgetEl = document.getElementById('inspector-budget');
     if (budgetEl) {
       const sum = getPlayerStatSum(primary);
-      budgetEl.innerHTML = `${primary.archetypeTag} · 属性总值 <strong class="num text-ink">${sum}/${primary.initialBudget + 18}</strong>`;
+      budgetEl.innerHTML = `${primary.archetypeTag} · <strong class="num text-ink">${sum}/${primary.initialBudget + 18}</strong>`;
     }
 
-    // Mount 6-axis zero-sum radar
+    // 6-Axis Zero-Sum Radar (dual overlay in 'pair', +2 preview in 'solo')
     const radarMount = document.getElementById('training-radar-mount');
     if (radarMount) {
       const deltaPreview: Record<string, number> = {};
-      if (this.trainingVenue === 'solo_drill' && this.soloMode === 'stat') {
-        for (const k of this.soloTargetStats) {
-          const room = getAvailableGrowthHeadroom(primary, k);
-          if (room > 0) deltaPreview[k] = Math.min(2, room);
+      if (primaryZone === 'solo') {
+        const focus = plan.soloFocus[primary.id];
+        const statKeys =
+          primary.position === 'GK' ? (GK_STAT_KEYS as readonly string[]) : (OUTFIELD_STAT_KEYS as readonly string[]);
+        const targetKey =
+          focus?.mode !== 'style'
+            ? (focus?.targetStat ?? statKeys.find((k) => getAvailableGrowthHeadroom(primary, k) > 0))
+            : undefined;
+        if (targetKey) {
+          const room = getAvailableGrowthHeadroom(primary, targetKey);
+          if (room > 0) deltaPreview[targetKey] = Math.min(2, room);
         }
       }
       mountRadar(radarMount, {
@@ -1331,145 +1537,160 @@ class FootballManagerApp {
       }
     }
 
-    // Mount 4D Playstyle Spectrum
+    // 4D Playstyle Spectrum
     const playMount = document.getElementById('training-playstyle-mount');
     if (playMount) {
       if (primary.position === 'OUTFIELD') {
         const previewStyle: Partial<PlaystyleZ> = {};
-        if (this.trainingVenue === 'pair_chemistry' && this.pairNudgeTeamwork && primary.style.teamwork < 0) {
+        if (primaryZone === 'pair' && plan.pairNudgeTeamwork && primary.style.teamwork < 0) {
           previewStyle.teamwork = Math.min(0, +(primary.style.teamwork + 0.08).toFixed(2));
-        } else if (this.trainingVenue === 'solo_drill' && this.soloMode === 'style') {
-          previewStyle[this.soloStyleAxis] = Math.max(
-            -1,
-            Math.min(1, +(primary.style[this.soloStyleAxis] + this.soloStyleDir * 0.12).toFixed(2)),
-          );
+        } else if (primaryZone === 'solo') {
+          const focus = plan.soloFocus[primary.id];
+          if (focus?.mode === 'style' && focus.styleAxis && focus.styleDirection) {
+            previewStyle[focus.styleAxis] = Math.max(
+              -1,
+              Math.min(1, +(primary.style[focus.styleAxis] + focus.styleDirection * 0.12).toFixed(2)),
+            );
+          }
         }
         mountPlaystyleSpectrum(playMount, {
           current: primary.style,
           preview: previewStyle,
         });
       } else {
-        playMount.innerHTML = `<div class="text-muted" style="padding:18px 0;text-align:center">门将使用专用 6 态扑救与出球模型，无外场球风偏移</div>`;
+        playMount.innerHTML = `<div class="text-muted" style="padding:14px 0;text-align:center">门将使用专用 6 态扑救与出球模型</div>`;
       }
     }
 
-    // Expected Outcome & Optional Stamina Tradeoff + Primary CTA
-    const chemDeltaEl = document.getElementById('outcome-chem-delta');
-    const outcomeBox = document.getElementById('training-outcome-box');
-    const fitnessEl = document.getElementById('training-fitness-line');
+    // Daily Plan Digest + Inherited Badge + Auto-Rested Notes + Unified CTA
+    const inheritedEl = document.getElementById('plan-inherited-badge');
+    if (inheritedEl) {
+      if (plan.inheritedFromWeek !== null) {
+        inheritedEl.hidden = false;
+        inheritedEl.textContent = `已沿用第 ${plan.inheritedFromWeek} 轮训练安排`;
+      } else {
+        inheritedEl.hidden = true;
+      }
+    }
+
+    const soloPlayers = getPlayersInTrainingZone(this.season, 'solo');
+    const teamPlayers = getPlayersInTrainingZone(this.season, 'team');
+    const restPlayers = getPlayersInTrainingZone(this.season, 'rest');
+
+    const activeCount =
+      (pairPlayers.length === 2 ? 2 : 0) + soloPlayers.length + (teamPlayers.length >= 2 ? teamPlayers.length : 0);
+    const waitingCount = (pairPlayers.length === 1 ? 1 : 0) + (teamPlayers.length === 1 ? 1 : 0);
+
+    const summaryLines: string[] = [];
+    if (pairPlayers.length === 2) {
+      const chem = getPairChem(this.season.pairChemistry, pairPlayers[0].id, pairPlayers[1].id);
+      summaryLines.push(
+        `<span class="text-gold">双人配合</span> ${pairPlayers[0].name}×${pairPlayers[1].name}（Lv.${getPairChemistryLevel(chem)}）`,
+      );
+    }
+    if (soloPlayers.length > 0) {
+      summaryLines.push(`<span class="text-accent">个人专项</span> ${soloPlayers.map((p) => p.name).join('、')} (+2~3)`);
+    }
+    if (teamPlayers.length >= 2) {
+      summaryLines.push(`<span class="text-accent">全队合练</span> ${plan.teamFormation}（${teamPlayers.length}人）`);
+    }
+    if (summaryLines.length === 0) {
+      summaryLines.push(`<span class="text-muted">全员休整蓄力，直接迎战本轮联赛</span>`);
+    }
+
+    const digestEl = document.getElementById('daily-plan-digest');
+    if (digestEl) {
+      digestEl.innerHTML = `
+        <div class="outcome-hero">
+          <span class="outcome-hero-label">生效参训 <strong class="num text-accent">${activeCount} 人</strong> · 休整 <strong class="num text-ink">${restPlayers.length + waitingCount} 人</strong></span>
+          <span class="text-muted num" style="font-size:11.5px">${this.settings.staminaEnabled ? '休整 +12%' : '体能关闭'}</span>
+        </div>
+        <div class="digest-pills">${summaryLines.join('<span class="text-muted"> · </span>')}</div>
+      `;
+    }
+
+    const autoRestEl = document.getElementById('daily-autorest-notes');
+    if (autoRestEl) {
+      if (plan.autoRestedNotes.length > 0) {
+        autoRestEl.hidden = false;
+        autoRestEl.textContent = plan.autoRestedNotes.join('；');
+      } else {
+        autoRestEl.hidden = true;
+        autoRestEl.textContent = '';
+      }
+    }
+
+    // Compact Pre-Match Formation + 3-Mentality selector right above CTA
+    const prematchStrip = document.getElementById('prematch-tactics-strip');
+    if (prematchStrip) {
+      const curForm = this.season.activeTactics.formation;
+      const curMent = this.season.defaultMentality ?? 'BALANCED';
+      prematchStrip.innerHTML = `
+        <div class="prematch-tactics-row">
+          <span class="prematch-row-label">首发阵型</span>
+          <div class="prematch-pills prematch-pills--4">
+            ${(['1-2-1', '2-2', '2-1-1', '3-1'] as FormationId[])
+              .map(
+                (fid) =>
+                  `<button class="tactic-mini-pill num ${curForm === fid ? 'is-active' : ''}" data-prematch-form="${fid}" type="button">${fid}</button>`,
+              )
+              .join('')}
+          </div>
+        </div>
+        <div class="prematch-tactics-row">
+          <span class="prematch-row-label">攻防策略</span>
+          <div class="prematch-pills prematch-pills--3">
+            ${MENTALITY_ORDER.map(
+              (m) =>
+                `<button class="tactic-mini-pill ${MENTALITY_UI[m].cls} ${curMent === m ? 'is-active' : ''}" data-prematch-mentality="${m}" type="button" title="${MENTALITY_CONFIG[m].shortDescZh}">${MENTALITY_UI[m].title}</button>`,
+            ).join('')}
+          </div>
+        </div>
+      `;
+      prematchStrip.querySelectorAll<HTMLButtonElement>('[data-prematch-form]').forEach((b) => {
+        b.addEventListener('click', () => this.changeClubFormation(b.dataset.prematchForm as FormationId));
+      });
+      prematchStrip.querySelectorAll<HTMLButtonElement>('[data-prematch-mentality]').forEach((b) => {
+        b.addEventListener('click', () => this.changeDefaultMentality(b.dataset.prematchMentality as MentalityId));
+      });
+    }
+
     const ctaBtn = document.getElementById('btn-start-training') as HTMLButtonElement | null;
     const ctaLabel = document.getElementById('btn-start-training-label');
     const ctaFoot = document.getElementById('training-cta-footnote');
+    const opp = this.getNextOpponent();
+    const alreadySettled =
+      this.season.trainingSettledWeek === this.season.week &&
+      this.season.lastTrainingReport?.season === this.season.season;
 
-    const prev = this.currentPreview;
-    const eligible = prev?.eligibility.eligible ?? false;
-    const costPct = Math.round(VENUE_FITNESS_COST[this.trainingVenue] * 100);
-
-    if (this.trainingVenue === 'pair_chemistry' && pA && pB) {
-      const chem = getPairChem(this.season.pairChemistry, pA.id, pB.id);
-      const lv = getPairChemistryLevel(chem);
-      const nextLv = Math.min(5, lv + 1);
-      if (chemDeltaEl) chemDeltaEl.textContent = `默契 Lv.${lv} → Lv.${nextLv}`;
-      if (outcomeBox) {
-        outcomeBox.innerHTML = `
-          <div class="outcome-hero">
-            <span class="outcome-hero-label">3 组助攻破门默契上限</span>
-            <span class="outcome-hero-val num">${Math.round(chem * 100)}% → <span class="text-accent">${Math.min(100, Math.round((chem + 0.12) * 100))}%</span></span>
-            <span class="outcome-hero-delta num">+12pp</span>
-          </div>
-          <div class="outcome-sub">
-            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
-              <input id="chk-pair-nudge" type="checkbox" ${this.pairNudgeTeamwork ? 'checked' : ''} />
-              <span>助攻后微调独狼倾向</span>
-            </label>
-            <span class="text-gold fw-700">解锁：高速斜塞</span>
-          </div>
-        `;
-        const chk = document.getElementById('chk-pair-nudge') as HTMLInputElement | null;
-        chk?.addEventListener('change', () => {
-          this.pairNudgeTeamwork = chk.checked;
-          this.renderTrainingInspector();
-        });
+    if (ctaBtn) ctaBtn.disabled = false;
+    if (this.season.phase === 'OFFSEASON') {
+      if (ctaLabel) ctaLabel.textContent = '前往休赛期结算';
+      if (ctaFoot) ctaFoot.textContent = '本赛季 14 轮已全部结束 · 进入联赛页开启新赛季';
+    } else if (alreadySettled) {
+      if (ctaLabel) ctaLabel.textContent = '继续本轮比赛';
+      if (ctaFoot) {
+        ctaFoot.textContent = opp
+          ? `第 ${this.season.week} 轮训练已结算 · 对阵 ${opp.name}（${FORMATION_LABELS[opp.formation]}）`
+          : `第 ${this.season.week} 轮训练已结算`;
       }
-      if (fitnessEl) {
-        if (this.settings.staminaEnabled) {
-          const aNow = Math.round(pA.preMatchFitness * 100);
-          const bNow = Math.round(pB.preMatchFitness * 100);
-          fitnessEl.innerHTML = `
-            <div>体力代价（-${costPct}% · 低于 60% 不可参训）</div>
-            <div class="fitness-tradeoff-row">
-              <span>${pA.name} <strong class="num text-ink">${aNow}→${Math.max(60, aNow - costPct)}%</strong></span>
-              <span>${pB.name} <strong class="num text-ink">${bNow}→${Math.max(60, bNow - costPct)}%</strong></span>
-            </div>
-          `;
-        } else {
-          fitnessEl.innerHTML = `<div class="text-muted">体能系统已关闭 · 不扣除赛前体力</div>`;
-        }
-      }
-      if (ctaLabel) ctaLabel.textContent = eligible ? '开始双人特训 · 消耗 1 槽位' : (prev?.eligibility.reason ?? '不可训练');
-    } else if (this.trainingVenue === 'solo_drill') {
-      if (chemDeltaEl) chemDeltaEl.textContent = this.soloMode === 'stat' ? '专项属性成长' : '球风倾向塑形';
-      if (outcomeBox) {
-        outcomeBox.innerHTML = `
-          <div class="outcome-hero">
-            <span class="outcome-hero-label">${prev?.expectedSummary.expectedGainLabel ?? '单人专项演练'}</span>
-          </div>
-          <div class="outcome-sub">
-            <span>生涯剩余成长额度 <strong class="num text-ink">${18 - primary.careerGrowthUsed}/18</strong></span>
-            <span class="text-accent fw-700">8 秒实景检验</span>
-          </div>
-        `;
-      }
-      if (fitnessEl) {
-        const now = Math.round(primary.preMatchFitness * 100);
-        fitnessEl.innerHTML = this.settings.staminaEnabled
-          ? `<div>体力代价（-${costPct}%）：${primary.name} <strong class="num text-ink">${now}→${Math.max(60, now - costPct)}%</strong></div>`
-          : `<div class="text-muted">体能系统已关闭 · 不扣除赛前体力</div>`;
-      }
-      if (ctaLabel) ctaLabel.textContent = eligible ? '开始个人专项 · 消耗 1 槽位' : (prev?.eligibility.reason ?? '不可训练');
     } else {
-      const mNow = Math.round((this.season.formationMastery[this.teamScrimmageFormation] ?? 0) * 100);
-      const gain = Math.round((prev?.expectedSummary.projectedMasteryGain ?? 0.1) * 100);
-      if (chemDeltaEl) chemDeltaEl.textContent = `${this.teamScrimmageFormation} 熟练度`;
-      if (outcomeBox) {
-        outcomeBox.innerHTML = `
-          <div class="outcome-hero">
-            <span class="outcome-hero-label">阵型切换熟练度</span>
-            <span class="outcome-hero-val num">${mNow}% → <span class="text-accent">${Math.min(100, mNow + gain)}%</span></span>
-            <span class="outcome-hero-delta num">+${gain}pp</span>
-          </div>
-          <div class="outcome-sub">
-            <span>5v5 首发全员参训</span>
-            <span class="text-gold fw-700">降低攻防转换延迟</span>
-          </div>
-        `;
+      if (ctaLabel) ctaLabel.textContent = '确认今日训练 · 立即开赛';
+      if (ctaFoot) {
+        ctaFoot.textContent = opp
+          ? `一次结算所有场地，随即开打第 ${this.season.week} 轮 vs ${opp.name}`
+          : '一次结算所有已分配场地并进入本轮 5v5 联赛';
       }
-      if (fitnessEl) {
-        fitnessEl.innerHTML = this.settings.staminaEnabled
-          ? `<div>全队首发体力代价：-${costPct}%（每名球员每周限练 1 次）</div>`
-          : `<div class="text-muted">体能系统已关闭 · 不扣除赛前体力</div>`;
-      }
-      if (ctaLabel) ctaLabel.textContent = eligible ? '开始全队合练 · 消耗 1 槽位' : (prev?.eligibility.reason ?? '不可训练');
-    }
-
-    if (ctaBtn) ctaBtn.disabled = !eligible;
-    if (ctaFoot) {
-      const rem = Math.max(0, this.season.training.slotsLeft - 1);
-      ctaFoot.textContent = eligible
-        ? `执行后本周剩余训练槽：${rem} / ${DEFAULT_TRAINING_CONFIG.weeklySlots}`
-        : `本周剩余训练槽：${this.season.training.slotsLeft} / ${DEFAULT_TRAINING_CONFIG.weeklySlots}`;
     }
   }
 
   private renderTrainingCanvas(): void {
     if (!this.trainingRenderer) return;
     const frames = this.drillPlayback.frames;
-    const isHalf = this.trainingVenue !== 'team_scrimmage';
 
     if (frames.length === 0) {
-      // Clean static fallback state if pair incomplete
       this.trainingRenderer.render({
-        layout: isHalf ? 'training_half' : 'match_5v5',
+        layout: 'training_half',
         displayMode: 'tactical',
         staminaEnabled: false,
         players: [],
@@ -1486,8 +1707,7 @@ class FootballManagerApp {
       const fp = frame.players[i];
       const pl = simPlayers[i];
       const isHome = fp.slot < 5;
-      // In half-pitch drills (Solo/Pair), skip our own far-away dummy GK at x=-18.5
-      if (isHalf && isHome && fp.slot === 0 && pl?.id.startsWith('pair_hgk') || (isHalf && isHome && pl?.id.startsWith('drill_h_gk'))) {
+      if ((isHome && fp.slot === 0 && pl?.id.startsWith('pair_hgk')) || (isHome && pl?.id.startsWith('drill_h_gk'))) {
         continue;
       }
       tokens.push({
@@ -1507,7 +1727,6 @@ class FootballManagerApp {
       });
     }
 
-    // Build crisp lookahead tactical vectors from upcoming frames (shows true physics trajectory!)
     const overlays: TacticalOverlayVector[] = [];
     const lookIdx = Math.min(frames.length - 1, this.drillPlayback.frameIdx + 14);
     const future = frames[lookIdx];
@@ -1520,7 +1739,7 @@ class FootballManagerApp {
     }
 
     const renderState: PitchRenderState = {
-      layout: isHalf ? 'training_half' : 'match_5v5',
+      layout: 'training_half',
       displayMode: 'tactical',
       staminaEnabled: false,
       showSchoolTrim: true,
@@ -1535,28 +1754,22 @@ class FootballManagerApp {
     const btn = document.getElementById('btn-drill-play');
     if (!btn) return;
     btn.innerHTML = this.drillPlayback.playing
-      ? '<svg width="14" height="14" aria-hidden="true"><use href="#icon-pause"></use></svg>'
-      : '<svg width="14" height="14" aria-hidden="true"><use href="#icon-play"></use></svg>';
+      ? '<svg width="12" height="12" aria-hidden="true"><use href="#icon-pause"></use></svg>'
+      : '<svg width="12" height="12" aria-hidden="true"><use href="#icon-play"></use></svg>';
   }
 
   private updateDrillScrubberDom(): void {
-    const total = Math.max(1, this.drillPlayback.frames.length - 1);
-    const ratio = Math.min(1, Math.max(0, this.drillPlayback.frameIdx / total));
-    const pct = (ratio * 100).toFixed(1);
-    const fill = document.getElementById('drill-scrubber-fill');
-    const thumb = document.getElementById('drill-scrubber-thumb');
-    if (fill) fill.style.width = `${pct}%`;
-    if (thumb) thumb.style.left = `${pct}%`;
-
     const curFrame = this.drillPlayback.frames[this.drillPlayback.frameIdx];
     const lastFrame = this.drillPlayback.frames[this.drillPlayback.frames.length - 1];
-    const curSec = curFrame ? (curFrame.activeTick / 60).toFixed(1) : '0.0';
-    const maxSec = lastFrame ? (lastFrame.activeTick / 60).toFixed(1) : '8.0';
     const timeEl = document.getElementById('training-pitch-time');
-    if (timeEl) {
-      const prefix = this.drillPlayback.isExecutedResult ? '实景回放' : '预演';
-      timeEl.textContent = `${prefix} ${curSec}s / ${maxSec}s`;
+    if (!timeEl) return;
+    if (!curFrame || !lastFrame) {
+      timeEl.textContent = '2v2 默契演练';
+      return;
     }
+    const curSec = (curFrame.activeTick / 60).toFixed(1);
+    const maxSec = (lastFrame.activeTick / 60).toFixed(1);
+    timeEl.textContent = `2v2 预演 ${curSec}s / ${maxSec}s`;
   }
 
   // --------------------------------------------------------------------------
@@ -1581,6 +1794,9 @@ class FootballManagerApp {
     const rivalGk = rival.roster.find((p) => p.position === 'GK')!;
     const rivalStarters = [rivalGk, ...rival.roster.filter((p) => p.position === 'OUTFIELD').slice(0, 4)];
 
+    const userMentality: MentalityId = this.season.defaultMentality ?? 'BALANCED';
+    const rivalMentality: MentalityId = getRivalMentality(rival.formation);
+
     const seed = (this.season.seed ^ (this.season.season * 10007) ^ (this.season.week * 617)) | 0;
     const sc: Scenario = {
       id: `live_league_S${this.season.season}_W${this.season.week}`,
@@ -1597,6 +1813,8 @@ class FootballManagerApp {
       },
       homeFormation: userIsHome ? this.season.activeTactics.formation : rival.formation,
       awayFormation: userIsHome ? rival.formation : this.season.activeTactics.formation,
+      homeMentality: userIsHome ? userMentality : rivalMentality,
+      awayMentality: userIsHome ? rivalMentality : userMentality,
       homePlayers: userIsHome ? userStarters : rivalStarters,
       awayPlayers: userIsHome ? rivalStarters : userStarters,
       homeMastery: userIsHome ? (this.season.formationMastery[this.season.activeTactics.formation] ?? 0.5) : 0.55,
@@ -1650,6 +1868,8 @@ class FootballManagerApp {
       },
       homeFormation: '1-2-1',
       awayFormation: '2-2',
+      homeMentality: 'BALANCED',
+      awayMentality: 'BALANCED',
       homePlayers: buildSquad(homeSpec, 'exh_h'),
       awayPlayers: buildSquad(awaySpec, 'exh_a'),
       homeMastery: 0.75,
@@ -1719,26 +1939,31 @@ class FootballManagerApp {
 
     const overlay = document.getElementById('match-settlement-overlay');
     if (overlay) overlay.hidden = true;
+
+    this.sound.play('kickoff_whistle', { force: true });
+    this.sound.startAmbience();
   }
 
   private triggerUserFormationSwitch(formation: FormationId): void {
     if (!this.matchSession || this.matchSession.state.finished) return;
     const teamState = this.matchSession.userSide === 'HOME' ? this.matchSession.state.home : this.matchSession.state.away;
-    if (teamState.formation === formation) return;
-    teamState.formation = formation;
     teamState.mastery = this.season.formationMastery[formation] ?? 0.5;
-    updateTacticsForMatch(this.matchSession.state, true);
-    this.matchSession.state.events.push({
-      tick: this.matchSession.state.tick,
-      activeTick: this.matchSession.state.activeTick,
-      type: 'SHOUT',
-      team: this.matchSession.userSide,
-      detail: `FORMATION:${formation}`,
-    });
+    const changed = setTeamFormation(this.matchSession.state, this.matchSession.userSide, formation);
+    if (!changed) return;
     this.renderMatchHeader();
     this.renderMatchDock();
     this.renderMatchTimeline();
     this.showToast(`实时切换阵型：${FORMATION_LABELS[formation]}`);
+  }
+
+  private triggerUserMentalitySwitch(mentality: MentalityId): void {
+    if (!this.matchSession || this.matchSession.state.finished) return;
+    const changed = setTeamMentality(this.matchSession.state, this.matchSession.userSide, mentality);
+    if (!changed) return;
+    this.renderMatchHeader();
+    this.renderMatchDock();
+    this.renderMatchTimeline();
+    this.showToast(`攻防策略已切换：${MENTALITY_CONFIG[mentality].labelZh}`);
   }
 
   private triggerUserShout(shoutId: ShoutId): void {
@@ -1835,6 +2060,9 @@ class FootballManagerApp {
       stepMatchTick(sess.state, sess.brains, sess.diag);
     }
     sess.paused = true;
+    sess.lastEventCount = sess.state.events.length;
+    this.sound.stopAmbience();
+    this.sound.play('fulltime_whistle', { force: true });
     this.renderMatchAll();
     this.showPostMatchSettlement();
   }
@@ -1853,11 +2081,12 @@ class FootballManagerApp {
     sess.ballTrail.push({ x: sess.state.ball.x, y: sess.state.ball.y });
     if (sess.ballTrail.length > 10) sess.ballTrail.shift();
 
-    // Detect newly scored goals for Goal Flash
+    // Detect newly scored goals & trigger audio SFX cleanly
     if (sess.state.events.length > sess.lastEventCount) {
       for (let i = sess.lastEventCount; i < sess.state.events.length; i++) {
         const ev = sess.state.events[i];
         if (ev.type === 'GOAL') {
+          this.sound.play('goal_roar', { force: true });
           const scorer = sess.state.players.find((p) => p.player.id === ev.actorId)?.player.name ?? '破门';
           const assister = ev.targetId
             ? sess.state.players.find((p) => p.player.id === ev.targetId)?.player.name
@@ -1868,6 +2097,12 @@ class FootballManagerApp {
             assistText: assister ? `助攻：${assister}` : undefined,
             progress: 1.0,
           };
+        } else if (ev.type === 'SAVE') {
+          this.sound.play('gk_save');
+        } else if (ev.type === 'SHOT') {
+          this.sound.play('ball_kick', { volumeScale: 1.0 });
+        } else if (ev.type === 'PASS') {
+          this.sound.play('ball_kick', { volumeScale: 0.62 });
         }
       }
       sess.lastEventCount = sess.state.events.length;
@@ -1886,6 +2121,8 @@ class FootballManagerApp {
       this.renderMatchSpeciesDigest();
     }
     if (sess.state.finished) {
+      this.sound.stopAmbience();
+      this.sound.play('fulltime_whistle', { force: true });
       this.renderMatchAll();
       this.showPostMatchSettlement();
     }
@@ -1942,10 +2179,10 @@ class FootballManagerApp {
         </div>
         <div class="settlement-rows">
           <div class="settlement-row"><span class="text-muted">首发默契自然增长</span><span class="text-gold">+2% ~ +8%</span></div>
-          <div class="settlement-row"><span class="text-muted">下周训练槽重置</span><span class="text-accent">2 / 2</span></div>
+          <div class="settlement-row"><span class="text-muted">下轮训练站位</span><span class="text-accent">自动沿用本轮安排</span></div>
           <div class="settlement-row"><span class="text-muted">预计薪资扣除</span><span class="num">¥ ${this.season.weeklyWageLiability}</span></div>
         </div>
-        <button id="btn-settle-week" class="btn-primary-cta" type="button">结算本周奖金并进入下一周</button>
+        <button id="btn-settle-week" class="btn-primary-cta" type="button">${this.season.week >= LEAGUE_ROUNDS_PER_SEASON ? '结算本轮 · 进入休赛期' : '结算本轮 · 进入下一轮训练'}</button>
       </div>
     `;
     overlay.hidden = false;
@@ -1974,18 +2211,49 @@ class FootballManagerApp {
           `第 ${settled.summary.weekId} 结算完成：奖金 ¥${settled.summary.prizeIncome + settled.summary.goalBonus}，净变动 ${sign}¥${net}`,
         );
       }
-      this.drillPlayback.isExecutedResult = false;
-      this.refreshTrainingPreview();
+      this.lastPairPreviewKey = '';
+      this.refreshTrainingPreview(true);
       this.switchView(this.season.phase === 'OFFSEASON' ? 'league' : 'training');
+      if (shouldPromptClubRename(this.season)) {
+        this.openClubRenameModal(true);
+      }
     });
   }
 
   private renderMatchAll(): void {
     this.renderMatchHeader();
+    this.renderMatchTrainingBanner();
     this.renderMatchTimeline();
     this.renderMatchSpeciesDigest();
     this.renderMatchDock();
     this.renderMatchCanvas();
+  }
+
+  private renderMatchTrainingBanner(): void {
+    const bannerEl = document.getElementById('match-training-banner');
+    if (!bannerEl) return;
+    const sess = this.matchSession;
+    const rep = this.season.lastTrainingReport;
+    if (
+      !sess ||
+      sess.mode !== 'league' ||
+      !rep ||
+      rep.season !== this.season.season ||
+      rep.week !== this.season.week ||
+      rep.highlights.length === 0
+    ) {
+      bannerEl.hidden = true;
+      bannerEl.innerHTML = '';
+      return;
+    }
+    bannerEl.hidden = false;
+    bannerEl.innerHTML = `
+      <div class="match-training-banner-title">今日训练生效 · 第 ${rep.week} 轮（${rep.totalActivePlayers} 人参训）</div>
+      ${rep.highlights
+        .slice(0, 3)
+        .map((line) => `<div class="match-training-banner-line">${this.localizeTrainingHighlight(line)}</div>`)
+        .join('')}
+    `;
   }
 
   private renderMatchHeader(): void {
@@ -2010,12 +2278,33 @@ class FootballManagerApp {
 
     if (hName) hName.textContent = sess.homeName;
     if (aName) aName.textContent = sess.awayName;
-    if (hForm) hForm.textContent = `阵型 ${FORMATION_LABELS[st.home.formation]}`;
-    if (aForm) aForm.textContent = `阵型 ${FORMATION_LABELS[st.away.formation]}`;
+    if (hForm) hForm.textContent = `${FORMATION_LABELS[st.home.formation]} · ${MENTALITY_CONFIG[st.home.mentality].labelZh}`;
+    if (aForm) aForm.textContent = `${FORMATION_LABELS[st.away.formation]} · ${MENTALITY_CONFIG[st.away.mentality].labelZh}`;
     if (hScore) hScore.textContent = String(st.home.score);
     if (aScore) aScore.textContent = String(st.away.score);
     if (clockEl) clockEl.textContent = `${mm}:${ss}`;
     if (halfEl) halfEl.textContent = st.finished ? '终场' : st.half === 1 ? '上半场' : '下半场';
+
+    const homeMonoEl = document.getElementById('crest-home-mono');
+    const awayMonoEl = document.getElementById('crest-away-mono');
+    if (homeMonoEl) {
+      homeMonoEl.textContent =
+        sess.mode === 'league' && sess.userSide === 'HOME'
+          ? this.season.clubMonogram
+          : deriveClubMonogram(sess.homeName);
+    }
+    if (awayMonoEl) {
+      awayMonoEl.textContent =
+        sess.mode === 'league' && sess.userSide === 'AWAY'
+          ? this.season.clubMonogram
+          : deriveClubMonogram(sess.awayName);
+    }
+
+    const matchSoundBtn = document.getElementById('btn-match-sound-toggle');
+    if (matchSoundBtn) {
+      matchSoundBtn.textContent = `音效：${this.settings.soundEnabled ? '开' : '关'}`;
+      matchSoundBtn.classList.toggle('is-on', this.settings.soundEnabled);
+    }
 
     // Compact live stats
     const hTouch = Math.max(1, sess.diag.homeTotalTouches);
@@ -2072,7 +2361,7 @@ class FootballManagerApp {
 
     const nameOf = (pid?: PlayerId) => st.players.find((p) => p.player.id === pid)?.player.name ?? '球员';
     const interesting = st.events
-      .filter((e) => e.type === 'GOAL' || e.type === 'SAVE' || e.type === 'SHOUT' || e.type === 'SUB' || e.type === 'HALFTIME')
+      .filter((e) => e.type === 'GOAL' || e.type === 'SAVE' || e.type === 'SHOUT' || e.type === 'TACTIC' || e.type === 'SUB' || e.type === 'HALFTIME')
       .slice(-14)
       .reverse();
 
@@ -2119,17 +2408,20 @@ class FootballManagerApp {
             </div>
           </div>
         `);
-      } else if (ev.type === 'SHOUT') {
+      } else if (ev.type === 'SHOUT' || ev.type === 'TACTIC') {
         const isForm = ev.detail?.startsWith('FORMATION:');
+        const isMent = ev.detail?.startsWith('MENTALITY:');
         const label = isForm
           ? `变阵 ${FORMATION_LABELS[ev.detail!.replace('FORMATION:', '') as FormationId]}`
-          : `启动「${SHOUT_META.find((s) => s.id === ev.detail)?.title ?? ev.detail}」`;
+          : isMent
+            ? `策略 ${MENTALITY_CONFIG[ev.detail!.replace('MENTALITY:', '') as MentalityId]?.labelZh ?? ev.detail}`
+            : `启动「${SHOUT_META.find((s) => s.id === ev.detail)?.title ?? ev.detail}」`;
         rows.push(`
           <div class="timeline-item">
             <span class="timeline-min num">${min}'</span>
             <div class="timeline-body">
               <span class="timeline-headline">主帅指令：${label}</span>
-              <span class="timeline-sub">即时调整场上阵型与压迫策略</span>
+              <span class="timeline-sub">即时调整场上阵型与攻防策略</span>
             </div>
           </div>
         `);
@@ -2197,9 +2489,9 @@ class FootballManagerApp {
     const st = sess.state;
     const userTeam = sess.userSide === 'HOME' ? st.home : st.away;
 
-    // 1. Formation switcher
+    // 1. Live Formation + 3 Tactical Mentalities switcher
     const curFormEl = document.getElementById('dock-current-formation');
-    if (curFormEl) curFormEl.textContent = `当前 ${FORMATION_LABELS[userTeam.formation]}`;
+    if (curFormEl) curFormEl.textContent = `${userTeam.formation} · ${MENTALITY_CONFIG[userTeam.mentality].labelZh}`;
 
     const formGrid = document.getElementById('dock-formation-grid');
     if (formGrid) {
@@ -2208,16 +2500,31 @@ class FootballManagerApp {
           const sel = userTeam.formation === fid;
           return `
             <button class="formation-btn ${sel ? 'is-selected' : ''}" data-live-form="${fid}" type="button">
-              <div>
-                <span class="formation-code num">${fid}</span>
-                <span class="formation-name">${FORMATION_SHORT_DESC[fid]}</span>
-              </div>
+              <span class="formation-code num">${fid}</span>
+              <span class="formation-name">${FORMATION_SHORT_DESC[fid]}</span>
             </button>
           `;
         })
         .join('');
       formGrid.querySelectorAll<HTMLButtonElement>('[data-live-form]').forEach((b) => {
         b.addEventListener('click', () => this.triggerUserFormationSwitch(b.dataset.liveForm as FormationId));
+      });
+    }
+
+    const mentGrid = document.getElementById('dock-mentality-grid');
+    if (mentGrid) {
+      mentGrid.innerHTML = MENTALITY_ORDER.map((m) => {
+        const sel = userTeam.mentality === m;
+        const ui = MENTALITY_UI[m];
+        return `
+          <button class="mentality-btn ${ui.cls} ${sel ? 'is-selected' : ''}" data-live-mentality="${m}" type="button" title="${MENTALITY_CONFIG[m].shortDescZh}">
+            <span class="mentality-btn-title">${ui.title}</span>
+            <span class="mentality-btn-sub">${ui.sub}</span>
+          </button>
+        `;
+      }).join('');
+      mentGrid.querySelectorAll<HTMLButtonElement>('[data-live-mentality]').forEach((b) => {
+        b.addEventListener('click', () => this.triggerUserMentalitySwitch(b.dataset.liveMentality as MentalityId));
       });
     }
 
@@ -2449,7 +2756,27 @@ class FootballManagerApp {
     };
 
     if (board) {
+      const curMent = this.season.defaultMentality ?? 'BALANCED';
       board.innerHTML = `
+        <div>
+          <div class="section-head">
+            <h3 class="section-title">默认攻防策略（初始与开赛生效 · 比赛中可随时切换）</h3>
+            <span class="text-muted">全 4 种 AI 流派统一遵循阵型纪律</span>
+          </div>
+          <div class="squad-mentality-bar">
+            ${MENTALITY_ORDER.map((m) => {
+              const spec = MENTALITY_CONFIG[m];
+              const ui = MENTALITY_UI[m];
+              return `
+                <button class="squad-mentality-btn ${ui.cls} ${curMent === m ? 'is-active' : ''}" data-squad-mentality="${m}" type="button">
+                  <span class="squad-mentality-title">${spec.labelZh}</span>
+                  <span class="squad-mentality-desc">${spec.shortDescZh}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+        <div class="panel-sep"></div>
         <div>
           <div class="section-head">
             <h3 class="section-title">首发 5 人（${FORMATION_LABELS[curForm]} · 熟练度 ${Math.round((this.season.formationMastery[curForm] ?? 0) * 100)}%）</h3>
@@ -2465,6 +2792,10 @@ class FootballManagerApp {
           <div class="squad-grid">${bench.map((p, i) => cardHtml(p, i + 10, false)).join('')}</div>
         </div>
       `;
+
+      board.querySelectorAll<HTMLButtonElement>('[data-squad-mentality]').forEach((b) => {
+        b.addEventListener('click', () => this.changeDefaultMentality(b.dataset.squadMentality as MentalityId));
+      });
 
       board.querySelectorAll<HTMLElement>('[data-squad-card]').forEach((el) => {
         el.addEventListener('click', () => {
@@ -2578,7 +2909,8 @@ class FootballManagerApp {
     repairLineupAndBench(this.season);
     this.saveSeason();
     this.renderHeader();
-    this.renderSquadView();
+    if (this.activeView === 'training') this.renderTrainingView();
+    else if (this.activeView === 'squad') this.renderSquadView();
     this.showToast(`默认阵型已切换为 ${FORMATION_LABELS[nextForm]}`);
   }
 

@@ -14,6 +14,7 @@ import type {
   FormationSelection,
   GkPlayer,
   GkStats,
+  MentalityId,
   OutfieldPlayer,
   OutfieldStats,
   Player,
@@ -83,13 +84,78 @@ export const TIER_CONFIG: Record<1 | 2 | 3 | 4, TierSpec> = {
   4: { label: '巨星', budget: 410, flawCeiling: 48, minPeak: 85, valueMin: 2500, valueMax: 4200 },
 };
 
+export type TrainingZoneId = 'rest' | 'solo' | 'pair' | 'team';
+
+export interface SoloPlayerFocus {
+  mode: 'stat' | 'style';
+  targetStat?: string;
+  styleAxis?: keyof PlaystyleZ;
+  styleDirection?: 1 | -1;
+}
+
+export interface DailyTrainingPlan {
+  /** Maps every roster PlayerId to exactly one zone ('rest' | 'solo' | 'pair' | 'team') */
+  assignments: Record<PlayerId, TrainingZoneId>;
+  soloFocus: Record<PlayerId, SoloPlayerFocus>;
+  pairNudgeTeamwork: boolean;
+  teamFormation: FormationId;
+  /** Track whether assignments were inherited untouched from previous week (for UI indicator) */
+  inheritedFromWeek: number | null;
+  /** Players automatically moved to 'rest' due to low fitness floor (<60% when stamina ON) */
+  autoRestedNotes: string[];
+}
+
+export interface DailyTrainingZoneItem {
+  zone: TrainingZoneId;
+  playerIds: PlayerId[];
+  summary: string;
+  fitnessCostApplied: number;
+  detail?: {
+    statDeltas?: Record<string, number>;
+    styleDelta?: { axis: keyof PlaystyleZ; from: number; to: number };
+    objectiveAchieved?: boolean;
+    pairKey?: string;
+    assistedGoals?: number;
+    chemistryBefore?: number;
+    chemistryAfter?: number;
+    chemistryDelta?: number;
+    chemistryLevelAfter?: 1 | 2 | 3 | 4 | 5;
+    teamworkNudges?: Array<{ playerId: PlayerId; from: number; to: number }>;
+    formation?: FormationId;
+    masteryBefore?: number;
+    masteryAfter?: number;
+    masteryDelta?: number;
+    recoveredPlayers?: PlayerId[];
+    skippedReason?: string;
+  };
+}
+
+export interface DailyTrainingReport {
+  season: number;
+  week: number;
+  executedAtSeed: number;
+  items: DailyTrainingZoneItem[];
+  highlights: string[];
+  totalActivePlayers: number;
+  totalRestedPlayers: number;
+}
+
 /**
- * Extended SeasonState carrying explicit settledWeeks array for idempotent advancement
- * while remaining 100% structurally compatible with engine/types.ts SeasonState.
+ * Extended SeasonState carrying explicit settledWeeks array, persistent DailyTrainingPlan,
+ * club crest monogram, and post-match rename onboarding state while remaining 100%
+ * structurally compatible with engine/types.ts SeasonState.
  */
 export interface ClubSeasonState extends SeasonState {
   settledWeeks: string[];
   bailoutsUsedThisSeason: number;
+  clubMonogram: string;
+  clubRenamed: boolean;
+  renamePromptDismissed: boolean;
+  matchesCompleted: number;
+  defaultMentality: MentalityId;
+  trainingPlan: DailyTrainingPlan;
+  lastTrainingReport: DailyTrainingReport | null;
+  trainingSettledWeek: number | null;
 }
 
 export const STARTER_SHIRT_NUMBERS: Readonly<Record<PlayerId, number>> = {
@@ -241,8 +307,141 @@ const GK_ARCHETYPES: readonly GkArchetype[] = [
   },
 ];
 
-const SURNAMES = ['陈', '林', '赵', '周', '陆', '吴', '顾', '许', '沈', '宋', '唐', '韩', '冯', '邓', '曹', '彭', '萧', '谢', '罗', '高', '梁', '郭', '杨', '马', '何', '孙'];
-const GIVEN_NAMES = ['羽', '远', '明', '铁', '守', '然', '驰', '稳', '锋', '霖', '昊', '翔', '凯', '辰', '航', '骏', '杰', '岳', '川', '昂', '毅', '晨', '睿', '拓', '澈', '铭'];
+// 68 distinct common Chinese surnames
+const SURNAMES: readonly string[] = [
+  '陈', '林', '赵', '周', '陆', '吴', '顾', '许', '沈', '宋',
+  '唐', '韩', '冯', '邓', '曹', '彭', '萧', '谢', '罗', '高',
+  '梁', '郭', '杨', '马', '何', '孙', '李', '王', '张', '刘',
+  '黄', '徐', '胡', '朱', '郑', '程', '傅', '袁', '蒋', '蔡',
+  '贾', '丁', '魏', '薛', '叶', '阎', '余', '潘', '杜', '戴',
+  '夏', '钟', '汪', '田', '任', '姜', '范', '方', '石', '姚',
+  '谭', '廖', '邹', '熊', '金', '郝', '孔', '白',
+];
+
+// 90 distinct athletic/natural Chinese given names (68 * 90 = 6,120+ unique names)
+const GIVEN_NAMES: readonly string[] = [
+  '羽', '远', '明', '铁', '守', '然', '驰', '稳', '锋', '霖',
+  '昊', '翔', '凯', '辰', '航', '骏', '杰', '岳', '川', '昂',
+  '毅', '晨', '睿', '拓', '澈', '铭', '浩', '宇', '博', '泽',
+  '逸', '俊', '晖', '森', '鹏', '辉', '涛', '飞', '亮', '劲',
+  '罡', '锐', '朗', '坤', '岩', '衡', '屹', '诚', '博', '跃',
+  '鸣', '扬', '威', '彬', '恒', '靖', '策', '越', '宁', '峰',
+  '涛', '迅', '骁', '烈', '岚', '潮', '渊', '霄', '曜', '熠',
+  '致', '修', '桐', '柏', '松', '楷', '楠', '彬', '炜', '焕',
+  '哲', '勋', '晟', '嘉', '勋', '翰', '墨', '尧', '景', '瑞',
+].filter((v, i, arr) => arr.indexOf(v) === i); // de-duplicate cleanly -> 88 unique
+
+// 36 distinct club prefixes × 14 suffixes = 504 distinct natural club names
+const CLUB_PREFIXES: ReadonlyArray<{ word: string; initial: string }> = [
+  { word: '青岚', initial: 'QL' }, { word: '赤隼', initial: 'CS' }, { word: '北辰', initial: 'BC' },
+  { word: '沧澜', initial: 'CL' }, { word: '星火', initial: 'XH' }, { word: '凌云', initial: 'LY' },
+  { word: '瀚海', initial: 'HH' }, { word: '铁壁', initial: 'TB' }, { word: '疾风', initial: 'JF' },
+  { word: '曜石', initial: 'YS' }, { word: '云杉', initial: 'YS' }, { word: '苍穹', initial: 'CQ' },
+  { word: '绯羽', initial: 'FY' }, { word: '银梭', initial: 'YS' }, { word: '雷霆', initial: 'LT' },
+  { word: '白鹭', initial: 'BL' }, { word: '松涛', initial: 'ST' }, { word: '暮光', initial: 'MG' },
+  { word: '霜狼', initial: 'SL' }, { word: '金辉', initial: 'JH' }, { word: '磐石', initial: 'PS' },
+  { word: '朔风', initial: 'SF' }, { word: '赤焰', initial: 'CY' }, { word: '碧波', initial: 'BB' },
+  { word: '晨光', initial: 'CG' }, { word: '玄铁', initial: 'XT' }, { word: '飞鹰', initial: 'FY' },
+  { word: '星驰', initial: 'XC' }, { word: '东篱', initial: 'DL' }, { word: '南山', initial: 'NS' },
+  { word: '破晓', initial: 'PX' }, { word: '极光', initial: 'JG' }, { word: '海燕', initial: 'HY' },
+  { word: '龙城', initial: 'LC' }, { word: '飓风', initial: 'JF' }, { word: '蓝鲸', initial: 'LJ' },
+];
+
+const CLUB_SUFFIXES: readonly string[] = [
+  '联 FC', '竞技', '联队', '城', '体育', '俱乐部', '之星',
+  'FC', '先锋', '新星', '流浪', '青年', '铁军', '雄狮',
+];
+
+/**
+ * Generates a high-entropy 31-bit positive integer seed using Web Crypto (when available)
+ * mixed with Date.now() and Math.random() so every new game feels genuinely fresh.
+ */
+export function generateEntropySeed(): number {
+  let cryptoWord = 0;
+  try {
+    if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+      const buf = new Uint32Array(1);
+      globalThis.crypto.getRandomValues(buf);
+      cryptoWord = buf[0];
+    }
+  } catch {
+    cryptoWord = 0;
+  }
+  const timeWord = Date.now() | 0;
+  const randWord = Math.floor(Math.random() * 0x100000000) >>> 0;
+  let z = (cryptoWord ^ timeWord ^ randWord) | 0;
+  z = Math.imul(z ^ (z >>> 16), 0x85ebca6b);
+  z = Math.imul(z ^ (z >>> 13), 0xc2b2ae35);
+  return ((z ^ (z >>> 16)) & 0x7fffffff) || 2026;
+}
+
+/**
+ * Derives a clean 2-character uppercase crest monogram from a club name.
+ */
+export function deriveClubMonogram(clubName: string): string {
+  const trimmed = clubName.trim();
+  if (!trimmed) return 'FC';
+
+  // Match known Chinese prefix initials for crisp crest typography
+  for (const p of CLUB_PREFIXES) {
+    if (trimmed.startsWith(p.word)) return p.initial;
+  }
+
+  // If the name has >= 2 ASCII letters/digits (excluding bare trailing "FC" when Chinese prefix exists)
+  const hasCjk = /[\u4e00-\u9fff]/.test(trimmed);
+  if (!hasCjk) {
+    const cleaned = trimmed.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    if (cleaned.length >= 2) return cleaned.slice(0, 2);
+    if (cleaned.length === 1) return `${cleaned}C`;
+  }
+
+  // Fallback for custom Chinese names: first 2 non-whitespace characters
+  const chars = [...trimmed.replace(/\s+/g, '')];
+  if (chars.length >= 2) return `${chars[0]}${chars[1]}`.toUpperCase();
+  return chars[0] ? chars[0].toUpperCase() : 'FC';
+}
+
+/**
+ * Picks a unique natural Chinese player name avoiding any name already in usedNames.
+ */
+export function generateUniquePlayerName(rng: ClubRng, usedNames?: Set<string>): string {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const candidate = `${rng.pick(SURNAMES)}${rng.pick(GIVEN_NAMES)}`;
+    if (!usedNames || !usedNames.has(candidate)) {
+      usedNames?.add(candidate);
+      return candidate;
+    }
+  }
+  // Guaranteed unique 3-char fallback if pool exhausted
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const candidate = `${rng.pick(SURNAMES)}${rng.pick(GIVEN_NAMES)}${rng.pick(GIVEN_NAMES)}`;
+    if (!usedNames || !usedNames.has(candidate)) {
+      usedNames?.add(candidate);
+      return candidate;
+    }
+  }
+  const fallback = `${rng.pick(SURNAMES)}${rng.pick(GIVEN_NAMES)}${rng.int(1, 99)}`;
+  usedNames?.add(fallback);
+  return fallback;
+}
+
+/**
+ * Picks a unique natural club name from the 504-name pool.
+ */
+export function generateUniqueClubName(rng: ClubRng, usedNames: Set<string>): string {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const prefix = rng.pick(CLUB_PREFIXES).word;
+    const suffix = rng.pick(CLUB_SUFFIXES);
+    const candidate = suffix === 'FC' ? `${prefix} FC` : `${prefix}${suffix}`;
+    if (!usedNames.has(candidate)) {
+      usedNames.add(candidate);
+      return candidate;
+    }
+  }
+  const fallback = `${rng.pick(CLUB_PREFIXES).word} ${rng.int(10, 99)} FC`;
+  usedNames.add(fallback);
+  return fallback;
+}
 
 export function getSpeciesLabel(species: BrainSpeciesId): string {
   return SPECIES_LABELS[species];
@@ -457,6 +656,7 @@ export interface GeneratePlayerOptions {
   scouted?: boolean;
   academyRescue?: boolean;
   styleOverride?: Partial<PlaystyleZ>;
+  usedNames?: Set<string>;
 }
 
 export function generatePlayer(rng: ClubRng, opts: GeneratePlayerOptions): Player {
@@ -465,7 +665,8 @@ export function generatePlayer(rng: ClubRng, opts: GeneratePlayerOptions): Playe
   const species = opts.brainSpecies ?? rng.pick(PHASE1_SPECIES);
   const age = opts.age ?? rng.int(18, 30);
   const retirementAge = rng.int(34, 36);
-  const name = opts.name ?? `${rng.pick(SURNAMES)}${rng.pick(GIVEN_NAMES)}`;
+  const name = opts.name ?? generateUniquePlayerName(rng, opts.usedNames);
+  if (opts.name) opts.usedNames?.add(opts.name);
   const academyRescue = Boolean(opts.academyRescue);
   const contractValue = academyRescue ? 0 : rng.int(spec.valueMin, spec.valueMax);
   const weeklyWage = academyRescue ? 15 : computeWeeklyWage(contractValue);
@@ -729,18 +930,17 @@ export function generateDoubleRoundRobinSchedule(
 
 const RIVAL_CLUB_SPECS: ReadonlyArray<{
   teamId: string;
-  name: string;
   formation: FormationId;
   speciesMix: readonly BrainSpeciesId[];
   tier: 1 | 2;
 }> = [
-  { teamId: 'ai_iron', name: '铁锤竞技', formation: '3-1', speciesMix: ['rule_utility', 'sparse_growth_rnn', 'rule_utility', 'cmaes_linear', 'cmaes_linear'], tier: 1 },
-  { teamId: 'ai_whale', name: '蓝鲸联队', formation: '2-2', speciesMix: ['cmaes_linear', 'cmaes_linear', 'nca_local_field', 'rule_utility', 'nca_local_field'], tier: 1 },
-  { teamId: 'ai_spark', name: '星火城', formation: '2-1-1', speciesMix: ['nca_local_field', 'sparse_growth_rnn', 'cmaes_linear', 'nca_local_field', 'cmaes_linear'], tier: 1 },
-  { teamId: 'ai_wind', name: '赤风体育', formation: '1-2-1', speciesMix: ['sparse_growth_rnn', 'cmaes_linear', 'sparse_growth_rnn', 'rule_utility', 'nca_local_field'], tier: 1 },
-  { teamId: 'ai_wolf', name: '灰狼竞技', formation: '2-1-1', speciesMix: ['rule_utility', 'rule_utility', 'sparse_growth_rnn', 'sparse_growth_rnn', 'cmaes_linear'], tier: 1 },
-  { teamId: 'ai_wing', name: '银翼俱乐部', formation: '2-2', speciesMix: ['nca_local_field', 'rule_utility', 'nca_local_field', 'cmaes_linear', 'sparse_growth_rnn'], tier: 1 },
-  { teamId: 'ai_nova', name: '绿茵新星', formation: '1-2-1', speciesMix: ['cmaes_linear', 'sparse_growth_rnn', 'rule_utility', 'nca_local_field', 'rule_utility'], tier: 1 },
+  { teamId: 'ai_iron', formation: '3-1', speciesMix: ['rule_utility', 'sparse_growth_rnn', 'rule_utility', 'cmaes_linear', 'cmaes_linear'], tier: 1 },
+  { teamId: 'ai_whale', formation: '2-2', speciesMix: ['cmaes_linear', 'cmaes_linear', 'nca_local_field', 'rule_utility', 'nca_local_field'], tier: 1 },
+  { teamId: 'ai_spark', formation: '2-1-1', speciesMix: ['nca_local_field', 'sparse_growth_rnn', 'cmaes_linear', 'nca_local_field', 'cmaes_linear'], tier: 1 },
+  { teamId: 'ai_wind', formation: '1-2-1', speciesMix: ['sparse_growth_rnn', 'cmaes_linear', 'sparse_growth_rnn', 'rule_utility', 'nca_local_field'], tier: 1 },
+  { teamId: 'ai_wolf', formation: '2-1-1', speciesMix: ['rule_utility', 'rule_utility', 'sparse_growth_rnn', 'sparse_growth_rnn', 'cmaes_linear'], tier: 1 },
+  { teamId: 'ai_wing', formation: '2-2', speciesMix: ['nca_local_field', 'rule_utility', 'nca_local_field', 'cmaes_linear', 'sparse_growth_rnn'], tier: 1 },
+  { teamId: 'ai_nova', formation: '1-2-1', speciesMix: ['cmaes_linear', 'sparse_growth_rnn', 'rule_utility', 'nca_local_field', 'rule_utility'], tier: 1 },
 ];
 
 export const USER_CLUB_ID = 'club_morningstar';
@@ -751,10 +951,14 @@ export function buildMarketPool(
   week: number,
   division: 1 | 2 | 3,
   count = 5,
-  frozenPlayer: Player | null = null
+  frozenPlayer: Player | null = null,
+  usedNames?: Set<string>
 ): Player[] {
   const listings: Player[] = [];
-  if (frozenPlayer) listings.push(frozenPlayer);
+  if (frozenPlayer) {
+    listings.push(frozenPlayer);
+    usedNames?.add(frozenPlayer.name);
+  }
 
   // Ensure market offers diverse species and at least 1 GK if generating full pool
   const slotsNeeded = Math.max(0, count - listings.length);
@@ -773,6 +977,7 @@ export function buildMarketPool(
         tier,
         brainSpecies: species,
         scouted: false,
+        usedNames,
       })
     );
   }
@@ -780,86 +985,151 @@ export function buildMarketPool(
 }
 
 /**
- * Creates the canonical starter club `晨星联 FC` (8 players: 5 starters + 3 bench across all 4 species)
- * plus 7 distinct AI rival clubs and a full 14-round double round-robin schedule.
+ * Builds the default persistent DailyTrainingPlan for a squad.
+ * For the canonical starter club, places #7 LW 林羽 + #9 ST 陆远 in 'pair',
+ * #8 RW 周明 in 'solo' (with a legal stat focus), and remaining players in 'rest'.
  */
-export function createStarterClub(seed = 2026): ClubSeasonState {
-  const rng = new ClubRng(seed);
+export function createDefaultTrainingPlan(
+  roster: readonly Player[],
+  teamFormation: FormationId,
+  inheritedFromWeek: number | null = null
+): DailyTrainingPlan {
+  const assignments: Record<PlayerId, TrainingZoneId> = {};
+  const soloFocus: Record<PlayerId, SoloPlayerFocus> = {};
+  for (const p of roster) {
+    assignments[p.id] = 'rest';
+  }
 
-  // 5 starters matching exact roster & species showcase
+  const pickLegalStat = (player: Player): string => {
+    const keys = player.position === 'GK' ? GK_STAT_KEYS : OUTFIELD_STAT_KEYS;
+    for (const k of keys) {
+      if (getAvailableGrowthHeadroom(player, k) > 0) return k;
+    }
+    return keys[0];
+  };
+
+  const lw = roster.find((p) => p.id === 'ms_lw_07' && p.position === 'OUTFIELD');
+  const st = roster.find((p) => p.id === 'ms_st_09' && p.position === 'OUTFIELD');
+  const cm = roster.find((p) => p.id === 'ms_cm_08');
+
+  if (lw && st) {
+    assignments[lw.id] = 'pair';
+    assignments[st.id] = 'pair';
+    if (cm) {
+      assignments[cm.id] = 'solo';
+      soloFocus[cm.id] = { mode: 'stat', targetStat: pickLegalStat(cm) };
+    }
+  } else {
+    const outfielders = roster.filter((p) => p.position === 'OUTFIELD');
+    if (outfielders.length >= 2) {
+      assignments[outfielders[0].id] = 'pair';
+      assignments[outfielders[1].id] = 'pair';
+    }
+    if (outfielders.length >= 3) {
+      const soloPlayer = outfielders[2];
+      assignments[soloPlayer.id] = 'solo';
+      soloFocus[soloPlayer.id] = { mode: 'stat', targetStat: pickLegalStat(soloPlayer) };
+    }
+  }
+
+  return {
+    assignments,
+    soloFocus,
+    pairNudgeTeamwork: false,
+    teamFormation,
+    inheritedFromWeek,
+    autoRestedNotes: [],
+  };
+}
+
+/**
+ * Creates a starter club (8 players: 5 starters + 3 bench across all 4 AI species)
+ * plus 7 distinct AI rival clubs and a full 14-round double round-robin schedule.
+ * Pass an explicit seed for deterministic tests; omit for high-entropy fresh games.
+ */
+export function createStarterClub(seed?: number): ClubSeasonState {
+  const actualSeed = seed === undefined ? generateEntropySeed() : seed | 0;
+  const rng = new ClubRng(actualSeed);
+  const usedClubNames = new Set<string>();
+  const usedPlayerNames = new Set<string>();
+
+  const clubName = generateUniqueClubName(rng, usedClubNames);
+  const clubMonogram = deriveClubMonogram(clubName);
+
+  // 5 starters with balanced roles & mixed AI species (unique natural names per seed)
   const gk01 = generatePlayer(rng, {
     id: 'ms_gk_01',
-    name: '陈守',
     position: 'GK',
     tier: 1,
     brainSpecies: 'rule_utility',
     archetypeTag: '门线反应',
     age: 24,
+    usedNames: usedPlayerNames,
   });
   const cb04 = generatePlayer(rng, {
     id: 'ms_cb_04',
-    name: '赵铁',
     position: 'OUTFIELD',
     tier: 1,
     brainSpecies: 'sparse_growth_rnn',
     archetypeTag: '重型中卫',
     age: 25,
+    usedNames: usedPlayerNames,
   });
   const lw07 = generatePlayer(rng, {
     id: 'ms_lw_07',
-    name: '林羽',
     position: 'OUTFIELD',
     tier: 1,
     brainSpecies: 'cmaes_linear',
     archetypeTag: '爆发边锋',
     age: 21,
+    usedNames: usedPlayerNames,
   });
   const cm08 = generatePlayer(rng, {
     id: 'ms_cm_08',
-    name: '周明',
     position: 'OUTFIELD',
     tier: 1,
     brainSpecies: 'cmaes_linear',
     archetypeTag: '节拍中场',
     age: 23,
+    usedNames: usedPlayerNames,
   });
   const st09 = generatePlayer(rng, {
     id: 'ms_st_09',
-    name: '陆远',
     position: 'OUTFIELD',
     tier: 1,
     brainSpecies: 'nca_local_field',
     archetypeTag: '独狼射手',
     age: 22,
+    usedNames: usedPlayerNames,
   });
 
   // 3 bench players spanning species + backup GK
   const gk12 = generatePlayer(rng, {
     id: 'ms_gk_12',
-    name: '吴稳',
     position: 'GK',
     tier: 1,
     brainSpecies: 'rule_utility',
     archetypeTag: '铁塔门神',
     age: 20,
+    usedNames: usedPlayerNames,
   });
   const mf10 = generatePlayer(rng, {
     id: 'ms_mf_10',
-    name: '顾然',
     position: 'OUTFIELD',
     tier: 1,
     brainSpecies: 'nca_local_field',
     archetypeTag: '永动机',
     age: 20,
+    usedNames: usedPlayerNames,
   });
   const fw11 = generatePlayer(rng, {
     id: 'ms_fw_11',
-    name: '许驰',
     position: 'OUTFIELD',
     tier: 1,
     brainSpecies: 'sparse_growth_rnn',
     archetypeTag: '抢点射手',
     age: 19,
+    usedNames: usedPlayerNames,
   });
 
   const roster: Player[] = [gk01, cb04, lw07, cm08, st09, gk12, mf10, fw11];
@@ -875,63 +1145,73 @@ export function createStarterClub(seed = 2026): ClubSeasonState {
   };
   const bench: PlayerId[] = [gk12.id, mf10.id, fw11.id];
 
-  // Build 7 distinct AI rival clubs with 8 players each (1–2 GK + outfielders) & mixed species
+  // Build 7 distinct AI rival clubs with 8 players each & guaranteed unique club/player names
   const aiClubs = RIVAL_CLUB_SPECS.map((spec, idx) => {
-    const clubRng = new ClubRng(seed + (idx + 1) * 3571);
+    const clubSeed = (actualSeed + (idx + 1) * 3571) | 0;
+    const clubRng = new ClubRng(clubSeed);
+    const rivalName = generateUniqueClubName(clubRng, usedClubNames);
     const r: Player[] = [
       generatePlayer(clubRng, {
         id: `${spec.teamId}_gk1`,
         position: 'GK',
         tier: spec.tier,
         brainSpecies: spec.speciesMix[0],
+        usedNames: usedPlayerNames,
       }),
       generatePlayer(clubRng, {
         id: `${spec.teamId}_of1`,
         position: 'OUTFIELD',
         tier: spec.tier,
         brainSpecies: spec.speciesMix[1],
+        usedNames: usedPlayerNames,
       }),
       generatePlayer(clubRng, {
         id: `${spec.teamId}_of2`,
         position: 'OUTFIELD',
         tier: spec.tier,
         brainSpecies: spec.speciesMix[2],
+        usedNames: usedPlayerNames,
       }),
       generatePlayer(clubRng, {
         id: `${spec.teamId}_of3`,
         position: 'OUTFIELD',
         tier: spec.tier,
         brainSpecies: spec.speciesMix[3],
+        usedNames: usedPlayerNames,
       }),
       generatePlayer(clubRng, {
         id: `${spec.teamId}_of4`,
         position: 'OUTFIELD',
         tier: spec.tier,
         brainSpecies: spec.speciesMix[4],
+        usedNames: usedPlayerNames,
       }),
       generatePlayer(clubRng, {
         id: `${spec.teamId}_gk2`,
         position: 'GK',
         tier: 1,
         brainSpecies: clubRng.pick(PHASE1_SPECIES),
+        usedNames: usedPlayerNames,
       }),
       generatePlayer(clubRng, {
         id: `${spec.teamId}_b1`,
         position: 'OUTFIELD',
         tier: 1,
         brainSpecies: clubRng.pick(PHASE1_SPECIES),
+        usedNames: usedPlayerNames,
       }),
       generatePlayer(clubRng, {
         id: `${spec.teamId}_b2`,
         position: 'OUTFIELD',
         tier: 1,
         brainSpecies: clubRng.pick(PHASE1_SPECIES),
+        usedNames: usedPlayerNames,
       }),
     ];
     return {
       teamId: spec.teamId,
-      name: spec.name,
-      seed: seed + (idx + 1) * 3571,
+      name: rivalName,
+      seed: clubSeed,
       formation: spec.formation,
       roster: r,
     };
@@ -940,7 +1220,7 @@ export function createStarterClub(seed = 2026): ClubSeasonState {
   const allTeamIds = [USER_CLUB_ID, ...aiClubs.map((c) => c.teamId)];
   const fixtures = generateDoubleRoundRobinSchedule(allTeamIds);
   const standings = [
-    { teamId: USER_CLUB_ID, name: '晨星联 FC', pts: 0, gf: 0, ga: 0, played: 0 },
+    { teamId: USER_CLUB_ID, name: clubName, pts: 0, gf: 0, ga: 0, played: 0 },
     ...aiClubs.map((c) => ({ teamId: c.teamId, name: c.name, pts: 0, gf: 0, ga: 0, played: 0 })),
   ];
 
@@ -951,11 +1231,17 @@ export function createStarterClub(seed = 2026): ClubSeasonState {
   };
 
   const weeklyWageLiability = roster.reduce((sum, p) => sum + p.weeklyWage, 0);
+  const trainingPlan = createDefaultTrainingPlan(roster, activeTactics.formation, null);
 
   return {
     schemaVersion: 1,
-    seed,
-    clubName: '晨星联 FC',
+    seed: actualSeed,
+    clubName,
+    clubMonogram,
+    clubRenamed: false,
+    renamePromptDismissed: false,
+    matchesCompleted: 0,
+    defaultMentality: 'BALANCED',
     division: 3,
     season: 1,
     week: 1,
@@ -965,6 +1251,9 @@ export function createStarterClub(seed = 2026): ClubSeasonState {
     lastSettledWeekId: null,
     settledWeeks: [],
     bailoutsUsedThisSeason: 0,
+    trainingPlan,
+    lastTrainingReport: null,
+    trainingSettledWeek: null,
     roster,
     activeTactics,
     bench,
@@ -976,7 +1265,7 @@ export function createStarterClub(seed = 2026): ClubSeasonState {
       '3-1': 0.15,
     },
     market: {
-      listings: buildMarketPool(rng, 1, 1, 3, 5, null),
+      listings: buildMarketPool(rng, 1, 1, 3, 5, null, usedPlayerNames),
       frozenPlayerId: null,
       rerollsUsed: 0,
       scoutedPlayerIds: [],

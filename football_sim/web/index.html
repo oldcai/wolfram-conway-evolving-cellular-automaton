@@ -13,12 +13,12 @@
       <symbol id="icon-crest-home" viewBox="0 0 32 36">
         <path d="M16 1.5 L30 6.8 L29 22 Q27.2 30.8 16 34.5 Q4.8 30.8 3 22 L2 6.8 Z" fill="#DC4C3E" stroke="#F5DFB0" stroke-width="1.8" />
         <line x1="5" y1="13" x2="27" y2="13" stroke="#F5DFB0" stroke-width="1.5" stroke-opacity="0.72" />
-        <text x="16" y="25.5" text-anchor="middle" font-family="'DIN Alternate','SF Pro Display',sans-serif" font-size="11.5" font-weight="700" fill="#F5DFB0" letter-spacing="0.4">MS</text>
+        <text id="crest-home-mono" x="16" y="25.5" text-anchor="middle" font-family="'DIN Alternate','SF Pro Display',sans-serif" font-size="11.5" font-weight="700" fill="#F5DFB0" letter-spacing="0.4">FC</text>
       </symbol>
       <symbol id="icon-crest-away" viewBox="0 0 32 36">
         <path d="M16 1.5 L30 6.8 L29 22 Q27.2 30.8 16 34.5 Q4.8 30.8 3 22 L2 6.8 Z" fill="#3B82C4" stroke="#D9ECFF" stroke-width="1.8" />
         <line x1="5" y1="13" x2="27" y2="13" stroke="#D9ECFF" stroke-width="1.5" stroke-opacity="0.72" />
-        <text x="16" y="25.5" text-anchor="middle" font-family="'DIN Alternate','SF Pro Display',sans-serif" font-size="11.5" font-weight="700" fill="#D9ECFF" letter-spacing="0.4">HM</text>
+        <text id="crest-away-mono" x="16" y="25.5" text-anchor="middle" font-family="'DIN Alternate','SF Pro Display',sans-serif" font-size="11.5" font-weight="700" fill="#D9ECFF" letter-spacing="0.4">AI</text>
       </symbol>
       <symbol id="icon-play" viewBox="0 0 16 16">
         <polygon points="4,2.5 13.5,8 4,13.5" fill="currentColor" />
@@ -40,6 +40,14 @@
       <symbol id="icon-star" viewBox="0 0 14 14">
         <polygon points="7,1.4 8.6,5.4 12.6,7 8.6,8.6 7,12.6 5.4,8.6 1.4,7 5.4,5.4" fill="currentColor" />
       </symbol>
+      <symbol id="icon-grip" viewBox="0 0 12 16">
+        <circle cx="3.5" cy="4" r="1.2" fill="currentColor" />
+        <circle cx="8.5" cy="4" r="1.2" fill="currentColor" />
+        <circle cx="3.5" cy="8" r="1.2" fill="currentColor" />
+        <circle cx="8.5" cy="8" r="1.2" fill="currentColor" />
+        <circle cx="3.5" cy="12" r="1.2" fill="currentColor" />
+        <circle cx="8.5" cy="12" r="1.2" fill="currentColor" />
+      </symbol>
       <symbol id="icon-coin" viewBox="0 0 22 22">
         <circle cx="11" cy="11" r="9.6" fill="#2D2514" stroke="#EAB348" stroke-width="1.5" />
         <text x="11" y="15.2" text-anchor="middle" font-family="'DIN Alternate','SF Pro Display',sans-serif" font-size="11.5" font-weight="700" fill="#EAB348">¥</text>
@@ -57,8 +65,8 @@
           <use href="#icon-crest-home"></use>
         </svg>
         <div class="club-meta">
-          <div id="club-name" class="club-name">晨星联 FC</div>
-          <div id="club-standing" class="club-standing">乙级联赛 · 第 3 名 · 第 7 周</div>
+          <button id="club-name" class="club-name club-name-btn" type="button" title="点击修改俱乐部名称">5v5 俱乐部</button>
+          <div id="club-standing" class="club-standing">乙级联赛 · 第 3 名 · 第 1 周</div>
         </div>
       </div>
 
@@ -69,7 +77,10 @@
         <button class="nav-tab" role="tab" aria-selected="false" data-nav="match">比赛日</button>
         <button class="nav-tab" role="tab" aria-selected="false" data-nav="squad">阵容战术</button>
         <button class="nav-tab" role="tab" aria-selected="false" data-nav="market">转会市场</button>
-        <button class="nav-tab" role="tab" aria-selected="false" data-nav="league">联赛与流派</button>
+        <button class="nav-tab nav-tab--ladder" role="tab" aria-selected="false" data-nav="league">
+          <span>联赛天梯</span>
+          <span id="hdr-ladder-rank" class="nav-rank-pill num">#8</span>
+        </button>
       </nav>
 
       <div class="header-telemetry">
@@ -83,13 +94,9 @@
         </div>
 
         <div class="telemetry-item">
-          <span class="telemetry-label">本周训练槽</span>
-          <span class="telemetry-slots">
-            <span id="hdr-slot-pips" class="slot-pips" aria-hidden="true">
-              <span class="slot-pip is-filled"></span>
-              <span class="slot-pip is-filled"></span>
-            </span>
-            <strong id="hdr-slot-count" class="num text-accent">2/2</strong>
+          <span class="telemetry-label">今日训练安排</span>
+          <span class="telemetry-plan-status">
+            <strong id="hdr-plan-summary" class="telemetry-value text-accent">3 人参训 · 5 人休整</strong>
           </span>
         </div>
 
@@ -104,8 +111,9 @@
         </div>
 
         <div class="telemetry-item telemetry-controls">
-          <button id="btn-stamina-toggle" class="hdr-chip-btn is-on" type="button" title="切换比赛与训练的体力损耗模块">体能系统：开</button>
-          <button id="btn-reset-save" class="hdr-chip-btn" type="button" title="重置存档并重新开档">重置存档</button>
+          <button id="btn-sound-toggle" class="hdr-chip-btn is-on" type="button" title="开关比赛现场音效与环境声">音效：开</button>
+          <button id="btn-stamina-toggle" class="hdr-chip-btn is-on" type="button" title="切换比赛与训练的体力损耗模块">体能：开</button>
+          <button id="btn-reset-save" class="hdr-chip-btn" type="button" title="重置存档并随机新开档">重置</button>
         </div>
       </div>
     </header>
@@ -174,6 +182,8 @@
           <span class="telemetry-label">边路推进</span>
           <strong id="mh-flank" class="num text-accent">64%</strong>
         </div>
+        <div class="header-divider" aria-hidden="true"></div>
+        <button id="btn-match-sound-toggle" class="hdr-chip-btn is-on" type="button" title="开关比赛现场音效与环境声">音效：开</button>
       </div>
     </header>
 
@@ -181,126 +191,98 @@
     <!-- MAIN WORKSPACE VIEWS                                                -->
     <!-- =================================================================== -->
     <main class="workspace">
-      <!-- 1. TRAINING GROUND VIEW (Primary Focus — 3-column Operate Layout) -->
+      <!-- 1. SPATIAL DRAG-AND-DROP TRAINING BOARD (All 4 Zones Visible Simultaneously) -->
       <section id="view-training" class="view view-training is-active" aria-label="训练场">
-        <!-- Left Panel: Explicit Pair Dock + Hairline Squad Roster -->
-        <aside class="panel training-roster-panel">
-          <div id="training-pair-dock" class="pair-dock">
-            <div class="panel-head">
-              <h2 class="panel-title">参训搭档</h2>
-              <span id="pair-slot-badge" class="text-gold num fw-700">已选 2 / 2</span>
+        <!-- Left Column: Rest & Recovery Drop-Zone -->
+        <aside id="zone-rest" class="panel training-rest-panel drop-zone" data-drop-zone="rest">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">休整恢复区</h2>
+              <span id="rest-zone-sub" class="zone-sub">拖拽球员到右侧场地 · 休整恢复 +12%</span>
             </div>
-            <div id="pair-slots" class="pair-slots"></div>
-            <div id="pair-chem-strip" class="pair-chem-strip"></div>
+            <span id="rest-zone-count" class="zone-count num">5 人</span>
           </div>
-
           <div class="panel-sep"></div>
-
-          <div class="roster-scroll">
-            <div class="roster-section-head">
-              <span>首发阵容 · 5v5</span>
-              <span id="roster-col-label">决策流派 / 体力</span>
-            </div>
-            <div id="training-starters-list" class="roster-list"></div>
-
-            <div class="panel-sep panel-sep--inset"></div>
-
-            <div class="roster-section-head">
-              <span>替补席</span>
-            </div>
-            <div id="training-bench-list" class="roster-list"></div>
-          </div>
-
-          <div id="training-roster-hint" class="panel-foot-hint">
-            点击上方 × 移出搭档，再点选名单替换
+          <div id="training-rest-list" class="rest-card-list"></div>
+          <div class="panel-foot-hint">
+            拖拽任意球员卡片切换场地 · 点击卡片查看右侧画像
           </div>
         </aside>
 
-        <!-- Center Hero Stage: 3 Venues + 2v2/5v5 Tactical Pitch Canvas -->
-        <section class="panel training-stage-panel">
-          <div class="venue-bar" role="tablist" aria-label="训练场地切换">
-            <button class="venue-tab" role="tab" aria-selected="false" data-venue="solo" type="button">
-              <span class="venue-title">个人专项场</span>
-              <span class="venue-sub">单项能力与球风打磨</span>
-            </button>
-            <button class="venue-tab is-active" role="tab" aria-selected="true" data-venue="pair" type="button">
-              <span class="venue-title">双人配合场</span>
-              <span class="venue-sub">2v2 + 门将 默契演练</span>
-            </button>
-            <button class="venue-tab" role="tab" aria-selected="false" data-venue="team" type="button">
-              <span class="venue-title">全队合练场</span>
-              <span class="venue-sub">5v5 阵型熟练度</span>
-            </button>
-          </div>
-
-          <div class="drill-bar">
-            <div class="drill-bar-left">
-              <h2 id="drill-title" class="drill-title">边锋内切 · 肋部斜塞</h2>
-              <span id="drill-goal" class="drill-goal">8 秒内配合破门检验</span>
-            </div>
-            <div id="drill-mode-pill" class="state-pill">
-              <span class="state-dot state-dot--gold" aria-hidden="true"></span>
-              <span id="drill-mode-text">战术预演 · 不消耗槽位</span>
-            </div>
-          </div>
-
-          <div class="pitch-canvas-wrap pitch-canvas-wrap--training">
-            <canvas id="training-pitch-canvas" class="pitch-canvas"></canvas>
-            <div id="training-pitch-time" class="pitch-hud-chip pitch-hud-chip--tr num">预演 02.8s / 08.0s</div>
-            <div id="training-pitch-legend" class="pitch-legend">
-              <span class="legend-item"><i class="legend-line legend-line--pass"></i>直塞</span>
-              <span class="legend-item"><i class="legend-line legend-line--run"></i>前插</span>
-              <span class="legend-item"><i class="legend-line legend-line--shot"></i>射门</span>
-              <span class="legend-item"><i class="legend-dot legend-dot--def"></i>陪练防守</span>
-            </div>
-          </div>
-
-          <div class="playback-strip">
-            <button id="btn-drill-play" class="icon-circle-btn" type="button" aria-label="播放或暂停演练">
-              <svg width="14" height="14" aria-hidden="true"><use href="#icon-play"></use></svg>
-            </button>
-
-            <div class="scrubber-wrap">
-              <div class="scrubber-track" id="drill-scrubber-track">
-                <div class="scrubber-fill" id="drill-scrubber-fill" style="width: 35%"></div>
-                <span class="scrubber-thumb" id="drill-scrubber-thumb" style="left: 35%"></span>
+        <!-- Center Spatial Pitch Board: 3 Simultaneous Tactical Drop-Zones -->
+        <section class="spatial-board" aria-label="训练场地分配板">
+          <!-- Station 1 (Hero): Pair Chemistry 2v2 + GK -->
+          <div id="zone-pair" class="panel station-card station-pair drop-zone" data-drop-zone="pair">
+            <div class="station-head">
+              <div class="station-head-left">
+                <h2 class="station-title">双人配合场</h2>
+                <span class="station-tag">2v2 + 门将 · 默契演练</span>
+                <span id="pair-chem-badge" class="chem-pill num">默契 Lv.2 · 22%</span>
               </div>
-              <div id="drill-scrubber-markers" class="scrubber-markers">
-                <span class="is-active" style="left: 35%">直塞出手 2.8s</span>
-                <span style="left: 62%">接球 5.0s</span>
-                <span style="left: 80%">射门 6.4s</span>
+              <div class="station-head-right">
+                <label class="inline-check">
+                  <input id="chk-pair-nudge-board" type="checkbox" checked />
+                  <span>协同微调</span>
+                </label>
+                <span id="pair-zone-count" class="zone-count num">2 / 2</span>
               </div>
             </div>
 
-            <div class="speed-pill-group" role="group" aria-label="预演倍速">
-              <button class="seg-speed num" data-drill-speed="1" type="button">1×</button>
-              <button class="seg-speed num is-active" data-drill-speed="2" type="button">2×</button>
-              <button class="seg-speed num" data-drill-speed="4" type="button">4×</button>
+            <div class="pair-stage-body">
+              <div class="pair-canvas-box">
+                <canvas id="training-pitch-canvas" class="pitch-canvas"></canvas>
+                <div id="pair-canvas-empty" class="pair-empty-overlay" hidden>
+                  <span>将 2 名外场球员拖入此处，开启 2v2 默契演练</span>
+                </div>
+                <div id="training-pitch-time" class="pitch-hud-chip pitch-hud-chip--tr num">2v2 预演 · 2×</div>
+                <button id="btn-drill-play" class="mini-play-btn" type="button" aria-label="播放或暂停 2v2 预演">
+                  <svg width="12" height="12" aria-hidden="true"><use href="#icon-pause"></use></svg>
+                </button>
+              </div>
+              <div id="pair-assigned-slots" class="pair-assigned-slots"></div>
             </div>
           </div>
 
-          <div class="panel-sep panel-sep--inset"></div>
-
-          <div id="training-rationale" class="rationale-strip">
-            <div class="rationale-row">
-              <span class="rationale-label">下轮对位价值</span>
-              <span id="rationale-matchup" class="rationale-text">铁锤竞技 2-2 两线间空当较大，适合边锋内切斜塞打身后</span>
+          <!-- Bottom Row: Solo Drill + Team Scrimmage Side-by-Side -->
+          <div class="spatial-bottom-row">
+            <!-- Station 2: Solo Drill (max 2 players) -->
+            <div id="zone-solo" class="panel station-card station-solo drop-zone" data-drop-zone="solo">
+              <div class="station-head">
+                <div class="station-head-left">
+                  <h2 class="station-title">个人专项场</h2>
+                  <span id="solo-cost-tag" class="station-tag">属性 / 球风打磨</span>
+                </div>
+                <span id="solo-zone-count" class="zone-count num">1 / 2</span>
+              </div>
+              <div id="solo-assigned-slots" class="solo-slots-grid"></div>
             </div>
-            <div class="rationale-row">
-              <span class="rationale-label">流派协同特征</span>
-              <span id="rationale-species" class="rationale-text text-sec">演化 CMA 精准直塞 × 元胞 NCA 局部空当嗅觉 · 仅以破门结算</span>
+
+            <!-- Station 3: Team Scrimmage (up to 5 players) -->
+            <div id="zone-team" class="panel station-card station-team drop-zone" data-drop-zone="team">
+              <div class="station-head">
+                <div class="station-head-left">
+                  <h2 class="station-title">全队合练场</h2>
+                  <span id="team-mastery-tag" class="station-tag">5v5 阵型熟练度</span>
+                </div>
+                <div class="station-head-right">
+                  <button id="btn-assign-starters-team" class="mini-action-btn" type="button">一键拉入首发</button>
+                  <span id="team-zone-count" class="zone-count num">0 / 5</span>
+                </div>
+              </div>
+              <div id="team-formation-pills" class="team-form-bar"></div>
+              <div id="team-assigned-slots" class="team-slots-grid"></div>
             </div>
           </div>
         </section>
 
-        <!-- Right Inspector Panel: Zero-Sum Radar + 4D Playstyle + Outcome & CTA -->
+        <!-- Right Inspector Panel: Radar + 4D Playstyle + Daily Plan Digest + Unified Kickoff CTA -->
         <aside class="panel training-inspector-panel">
-          <div id="inspector-player-tabs" class="inspector-tabs" role="tablist"></div>
+          <div id="inspector-player-head" class="inspector-player-head"></div>
 
           <div class="inspector-section">
             <div class="section-head">
               <h3 class="section-title">六维能力画像</h3>
-              <span id="inspector-budget" class="section-meta">爆发型边锋 · 属性预算 <strong class="num text-ink">380/380</strong></span>
+              <span id="inspector-budget" class="section-meta">爆发型边锋 · <strong class="num text-ink">340/358</strong></span>
             </div>
             <div id="training-radar-mount" class="radar-mount"></div>
             <div id="training-radar-synergy" class="radar-synergy"></div>
@@ -313,7 +295,7 @@
               <h3 class="section-title">四维球风倾向</h3>
               <span class="playstyle-legend">
                 <i class="dot-hollow" aria-hidden="true"></i>当前
-                <i class="dot-solid" aria-hidden="true"></i><span class="text-accent">特训预计</span>
+                <i class="dot-solid" aria-hidden="true"></i><span class="text-accent">预计</span>
               </span>
             </div>
             <div id="training-playstyle-mount" class="playstyle-mount"></div>
@@ -323,17 +305,19 @@
 
           <div class="inspector-section inspector-decision">
             <div class="section-head">
-              <h3 class="section-title">训练预期收益</h3>
-              <span id="outcome-chem-delta" class="text-gold fw-700 num">默契 Lv.2 → Lv.3</span>
+              <h3 class="section-title">今日训练总览</h3>
+              <span id="plan-inherited-badge" class="inherited-badge" hidden>已沿用第 1 轮</span>
             </div>
-            <div id="training-outcome-box" class="outcome-box"></div>
-            <div id="training-fitness-line" class="fitness-tradeoff"></div>
+            <div id="daily-plan-digest" class="outcome-box"></div>
+            <div id="daily-autorest-notes" class="autorest-notes" hidden></div>
+
+            <div id="prematch-tactics-strip" class="prematch-tactics-strip"></div>
 
             <button id="btn-start-training" class="btn-primary-cta" type="button">
+              <span id="btn-start-training-label">确认今日训练 · 立即开赛</span>
               <svg width="14" height="14" aria-hidden="true"><use href="#icon-play"></use></svg>
-              <span id="btn-start-training-label">开始双人特训 · 消耗 1 槽位</span>
             </button>
-            <div id="training-cta-footnote" class="cta-footnote">执行后本周剩余训练槽：1 / 2</div>
+            <div id="training-cta-footnote" class="cta-footnote">自动结算所有已分配场地并进入本轮 5v5 联赛</div>
           </div>
         </aside>
       </section>
@@ -365,6 +349,7 @@
               <h2 class="panel-title">比赛实况</h2>
               <span id="timeline-minute-meta" class="text-muted">下半场 · 第 67 分钟</span>
             </div>
+            <div id="match-training-banner" class="match-training-banner" hidden></div>
             <div class="panel-sep"></div>
             <div id="match-timeline-list" class="timeline-list"></div>
             <div class="panel-sep"></div>
@@ -376,13 +361,14 @@
         </div>
 
         <footer class="panel touchline-dock" aria-label="场边指挥台">
-          <!-- Dock 1: Formations -->
+          <!-- Dock 1: Live Formations + 3 Tactical Mentalities -->
           <div class="dock-section dock-formations">
             <div class="dock-head">
-              <h3 class="dock-title">实时阵型</h3>
-              <span id="dock-current-formation" class="text-sec">当前 1-2-1 菱形</span>
+              <h3 class="dock-title">实时阵型与攻防策略</h3>
+              <span id="dock-current-formation" class="text-sec">1-2-1 · 攻守兼备</span>
             </div>
             <div id="dock-formation-grid" class="formation-grid"></div>
+            <div id="dock-mentality-grid" class="mentality-grid"></div>
           </div>
 
           <div class="dock-divider" aria-hidden="true"></div>
@@ -497,6 +483,30 @@
         </aside>
       </section>
     </main>
+
+    <!-- Club Rename Onboarding & Anytime Rename Modal -->
+    <div id="club-rename-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="rename-modal-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div class="modal-crest-preview">
+            <svg width="34" height="38" aria-hidden="true"><use href="#icon-crest-home"></use></svg>
+          </div>
+          <div>
+            <h3 id="rename-modal-title" class="panel-title">为你的战队正式命名</h3>
+            <p id="rename-modal-sub" class="modal-sub">首战已打响！给这支 5v5 战队起一个专属队名（2–16 字），之后也可随时点击左上角队名修改。</p>
+          </div>
+        </div>
+        <div class="modal-input-row">
+          <input id="input-club-name" class="modal-text-input" type="text" maxlength="16" placeholder="输入 2–16 字战队名称" autocomplete="off" />
+          <button id="btn-rename-random" class="btn-secondary" type="button">换个随机名</button>
+        </div>
+        <div id="rename-error-msg" class="rename-error" hidden></div>
+        <div class="modal-actions">
+          <button id="btn-rename-dismiss" class="btn-secondary" type="button">先用当前队名</button>
+          <button id="btn-rename-confirm" class="btn-primary-cta modal-confirm-btn" type="button">确认命名</button>
+        </div>
+      </div>
+    </div>
 
     <!-- Lightweight Non-Blocking Toast Container -->
     <div id="toast-root" class="toast-root" aria-live="polite"></div>
