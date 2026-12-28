@@ -1,0 +1,24 @@
+{
+  "name": "death-drive-football",
+  "account_id": "db1297960d30d1e51f45a71b49f17b1b",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-10-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "LEAGUE_LADDER", "class_name": "LeagueLadderDO" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["ArenaHubDO", "MatchRoomDO"] },
+    { "tag": "v2", "new_sqlite_classes": ["LeagueLadderDO"], "deleted_classes": ["ArenaHubDO", "MatchRoomDO"] }
+  ],
+  "routes": [
+    { "pattern": "football.oldcai.com", "custom_domain": true }
+  ]
+}

@@ -114,6 +114,16 @@ import {
   type TeamId,
   type TrainingConfig,
 } from '../engine/types';
+import {
+  buildLadderMatchScenario,
+  type ChallengeRequest,
+  type ChallengeResponse,
+  type LadderClubSnapshot,
+  type LadderErrorResponse,
+  type StandingsResponse,
+  type SyncClubRequest,
+  type SyncClubResponse,
+} from '../worker/protocol';
 import { FootballSoundEngine } from './audio/sound_engine';
 import {
   PitchRenderer,
@@ -137,6 +147,12 @@ import {
 
 const STORAGE_KEY = 'football_sim_season_v1';
 const SETTINGS_KEY = 'football_sim_settings_v1';
+const LADDER_IDENTITY_KEY = 'football_sim_ladder_id_v1';
+
+interface LadderIdentity {
+  clubId: string;
+  clubSecret: string;
+}
 
 interface WeightsBundleJson {
   weights: LinearBrainWeights;
@@ -238,7 +254,7 @@ type ExhibitionSpeciesChoice = BrainSpeciesId | 'mixed';
 // ============================================================================
 
 interface LiveMatchSession {
-  mode: 'league' | 'exhibition';
+  mode: 'league' | 'exhibition' | 'ladder';
   state: MatchState;
   brains: IPlayerBrain[];
   diag: StepDiagnosticsTracker;
@@ -255,6 +271,7 @@ interface LiveMatchSession {
   ballTrail: Array<{ x: number; y: number }>;
   goalFlash: GoalFlashState | null;
   recentSkillCallout: { text: string; x: number; y: number; expiresAtTick: number } | null;
+  ladderMeta?: ChallengeResponse;
   lastEventCount: number;
 }
 
@@ -336,9 +353,16 @@ class FootballManagerApp {
     renderer: PitchRenderer | null;
   } | null = null;
 
-  // League Exhibition state
+  // League & Online Async Ladder state
   private exhibitionHomeSpecies: ExhibitionSpeciesChoice = 'mixed';
   private exhibitionAwaySpecies: ExhibitionSpeciesChoice = 'sparse_growth_rnn';
+  private ladderIdentity: LadderIdentity;
+  private leagueSubTab: 'online' | 'local' = 'local';
+  private arenaSpeciesMode: 'live' | 'baseline' = 'live';
+  private ladderStandings: StandingsResponse | null = null;
+  private ladderLoading = false;
+  private ladderBusy = false;
+  private ladderOfflineReason: string | null = null;
 
   // Live Match state
   private matchSession: LiveMatchSession | null = null;
@@ -351,11 +375,13 @@ class FootballManagerApp {
 
   constructor() {
     this.settings = this.loadSettings();
+    this.ladderIdentity = this.loadOrCreateLadderIdentity();
     this.sound = new FootballSoundEngine({
       basePath: './audio',
       muted: !this.settings.soundEnabled,
     });
     this.season = this.loadSeason();
+    this.leagueSubTab = this.isOnlineRuntime() && this.season.phase !== 'OFFSEASON' ? 'online' : 'local';
     this.syncDefaultTrainingSelections();
     this.initRenderers();
     this.bindStaticEvents();
@@ -363,6 +389,9 @@ class FootballManagerApp {
     this.renderAll();
     if (shouldPromptClubRename(this.season)) {
       this.openClubRenameModal(true);
+    }
+    if (this.isOnlineRuntime()) {
+      void this.fetchLadderStandings(true);
     }
     this.startLoop();
   }
@@ -421,6 +450,181 @@ class FootballManagerApp {
     } catch {
       // ignore
     }
+  }
+
+  private isOnlineRuntime(): boolean {
+    if (typeof window === 'undefined') return false;
+    return window.location.protocol === 'http:' || window.location.protocol === 'https:';
+  }
+
+  private randomHex(bytesLen: number): string {
+    const arr = new Uint8Array(bytesLen);
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      crypto.getRandomValues(arr);
+    } else {
+      for (let i = 0; i < bytesLen; i++) arr[i] = Math.floor(Math.random() * 256);
+    }
+    return Array.from(arr)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+
+  private loadOrCreateLadderIdentity(): LadderIdentity {
+    try {
+      const raw = localStorage.getItem(LADDER_IDENTITY_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<LadderIdentity>;
+        if (
+          typeof parsed.clubId === 'string' &&
+          parsed.clubId.length >= 6 &&
+          typeof parsed.clubSecret === 'string' &&
+          parsed.clubSecret.length >= 12
+        ) {
+          return { clubId: parsed.clubId, clubSecret: parsed.clubSecret };
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    const created: LadderIdentity = {
+      clubId: `club_${this.randomHex(6)}`,
+      clubSecret: this.randomHex(16),
+    };
+    try {
+      localStorage.setItem(LADDER_IDENTITY_KEY, JSON.stringify(created));
+    } catch {
+      // ignore
+    }
+    return created;
+  }
+
+  private buildLadderSnapshot(): LadderClubSnapshot {
+    const starters = getActiveStarters(this.season);
+    const gk = starters.find((p) => p.position === 'GK') ?? this.season.roster.find((p) => p.position === 'GK')!;
+    const outfields = starters.filter((p) => p.position === 'OUTFIELD').slice(0, 4);
+    const ordered5 = [gk, ...outfields];
+    return {
+      clubId: this.ladderIdentity.clubId,
+      clubName: this.season.clubName,
+      clubMonogram: this.season.clubMonogram || deriveClubMonogram(this.season.clubName),
+      formation: this.season.activeTactics.formation,
+      mentality: this.season.defaultMentality ?? 'BALANCED',
+      starters: ordered5,
+      pairChemistry: { ...this.season.pairChemistry },
+      formationMastery: { ...this.season.formationMastery },
+    };
+  }
+
+  private async fetchLadderStandings(silent = false): Promise<void> {
+    if (!this.isOnlineRuntime()) {
+      this.ladderOfflineReason = '本地离线模式 · 线上部署自动开启全服天梯';
+      return;
+    }
+    this.ladderLoading = true;
+    if (!silent && this.activeView === 'league') this.renderLeagueView();
+    try {
+      const resp = await fetch('/api/ladder/standings', { headers: { Accept: 'application/json' } });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = (await resp.json()) as StandingsResponse | LadderErrorResponse;
+      if (!data.ok) throw new Error(data.error || '加载失败');
+      this.ladderStandings = data;
+      this.ladderOfflineReason = null;
+    } catch {
+      this.ladderOfflineReason = '全服天梯暂不可达 · 可随时切回本地 14 轮生涯';
+      if (!silent) this.showToast('全服天梯连接失败，请稍后重试');
+    } finally {
+      this.ladderLoading = false;
+      this.renderHeader();
+      if (this.activeView === 'league') this.renderLeagueView();
+    }
+  }
+
+  private async syncClubToLadder(silent = false): Promise<SyncClubResponse | null> {
+    if (!this.isOnlineRuntime()) {
+      if (!silent) this.showToast('本地离线模式无法同步全服天梯');
+      return null;
+    }
+    this.ladderBusy = true;
+    if (!silent && this.activeView === 'league') this.renderLeagueView();
+    try {
+      const payload: SyncClubRequest = {
+        clubSecret: this.ladderIdentity.clubSecret,
+        snapshot: this.buildLadderSnapshot(),
+      };
+      const resp = await fetch('/api/ladder/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await resp.json()) as SyncClubResponse | LadderErrorResponse;
+      if (!resp.ok || !data.ok) {
+        if (!silent) this.showToast((!data.ok && data.error) || '同步全服战队失败');
+        return null;
+      }
+      this.ladderOfflineReason = null;
+      if (!silent) {
+        this.showToast(`已同步至全服天梯 · 全服第 #${data.rank}/${data.totalClubs} 名（Elo ${Math.round(data.club.elo)}）`);
+      }
+      await this.fetchLadderStandings(true);
+      return data;
+    } catch {
+      if (!silent) this.showToast('网络异常，未能同步至全服天梯');
+      return null;
+    } finally {
+      this.ladderBusy = false;
+      if (this.activeView === 'league') this.renderLeagueView();
+    }
+  }
+
+  private async challengeLadderOpponent(opponentClubId?: string): Promise<void> {
+    if (!this.isOnlineRuntime()) {
+      this.showToast('本地离线模式 · 线上部署自动开启全服天梯');
+      return;
+    }
+    if (this.ladderBusy) return;
+    this.ladderBusy = true;
+    if (this.activeView === 'league') this.renderLeagueView();
+    try {
+      const payload: ChallengeRequest = {
+        challengerClubId: this.ladderIdentity.clubId,
+        clubSecret: this.ladderIdentity.clubSecret,
+        opponentClubId,
+        staminaEnabled: this.settings.staminaEnabled,
+        snapshot: this.buildLadderSnapshot(),
+      };
+      const resp = await fetch('/api/ladder/challenge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await resp.json()) as ChallengeResponse | LadderErrorResponse;
+      if (!resp.ok || !data.ok) {
+        this.showToast((!data.ok && data.error) || '发起全服挑战失败');
+        return;
+      }
+      this.startLadderReplayMatch(data);
+    } catch {
+      this.showToast('网络异常，发起全服挑战失败');
+    } finally {
+      this.ladderBusy = false;
+      if (this.activeView === 'league') this.renderLeagueView();
+    }
+  }
+
+  private startLadderReplayMatch(res: ChallengeResponse): void {
+    const sc = buildLadderMatchScenario(res.homeSnapshot, res.awaySnapshot, res.staminaEnabled, false);
+    this.launchLiveSession({
+      mode: 'ladder',
+      scenario: sc,
+      seed: res.match.matchSeed,
+      userSide: res.challengerSide,
+      homeName: res.homeSnapshot.clubName,
+      awayName: res.awaySnapshot.clubName,
+      roundLabel: `全服天梯赛 · Elo ${Math.round(res.eloBefore)}`,
+      benchPool: [],
+      ladderMeta: res,
+    });
+    this.switchView('match');
   }
 
   private getTrainingConfig(): TrainingConfig {
@@ -731,10 +935,27 @@ class FootballManagerApp {
       this.handleConfirmTrainingAndKickoff();
     });
 
+    // League 2-Mode Switcher (全服在线天梯 vs 本地生涯 14轮)
+    document.querySelectorAll<HTMLButtonElement>('#league-mode-tabs [data-league-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.leagueMode === 'online' ? 'online' : 'local';
+        this.leagueSubTab = mode;
+        if (mode === 'online' && this.isOnlineRuntime() && !this.ladderStandings && !this.ladderLoading) {
+          void this.fetchLadderStandings(false);
+        }
+        this.renderLeagueView();
+      });
+    });
+
     // Match header controls
     document.getElementById('btn-match-back')?.addEventListener('click', () => {
-      if (this.matchSession && this.matchSession.mode === 'exhibition') {
+      if (this.matchSession && (this.matchSession.mode === 'exhibition' || this.matchSession.mode === 'ladder')) {
+        const wasLadder = this.matchSession.mode === 'ladder';
         this.matchSession = null;
+        if (wasLadder) {
+          this.leagueSubTab = 'online';
+          void this.fetchLadderStandings(true);
+        }
         this.switchView('league');
       } else {
         if (this.matchSession) this.matchSession.paused = true;
@@ -807,9 +1028,9 @@ class FootballManagerApp {
     window.addEventListener('keydown', (ev) => {
       if (this.activeView !== 'match' || !this.matchSession || this.matchSession.state.finished) return;
       if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLSelectElement) return;
-      if (ev.key === '1') this.triggerUserShout('HIGH_PRESS');
-      else if (ev.key === '2') this.triggerUserShout('COUNTER_BLOCK');
-      else if (ev.key === '3') this.triggerUserShout('WING_OVERLOAD');
+      if (ev.key === '1' && this.matchSession.mode !== 'ladder') this.triggerUserShout('HIGH_PRESS');
+      else if (ev.key === '2' && this.matchSession.mode !== 'ladder') this.triggerUserShout('COUNTER_BLOCK');
+      else if (ev.key === '3' && this.matchSession.mode !== 'ladder') this.triggerUserShout('WING_OVERLOAD');
       else if (ev.key === ' ') {
         ev.preventDefault();
         this.matchSession.paused = !this.matchSession.paused;
@@ -879,6 +1100,9 @@ class FootballManagerApp {
     if (modal) modal.hidden = true;
     this.renderAll();
     this.showToast(`战队已正式命名为「${this.season.clubName}」（队徽 ${this.season.clubMonogram}）`);
+    if (this.isOnlineRuntime()) {
+      void this.syncClubToLadder(true);
+    }
   }
 
   private toggleSoundEnabled(enabled: boolean): void {
@@ -965,6 +1189,11 @@ class FootballManagerApp {
     } else if (view === 'market') {
       this.renderMarketView();
     } else if (view === 'league') {
+      if (this.season.phase === 'OFFSEASON') {
+        this.leagueSubTab = 'local';
+      } else if (this.leagueSubTab === 'online' && this.isOnlineRuntime() && !this.ladderLoading) {
+        void this.fetchLadderStandings(true);
+      }
       this.renderLeagueView();
     }
     this.renderHeader();
@@ -2123,7 +2352,7 @@ class FootballManagerApp {
   }
 
   private launchLiveSession(opts: {
-    mode: 'league' | 'exhibition';
+    mode: 'league' | 'exhibition' | 'ladder';
     scenario: Scenario;
     seed: number;
     userSide: TeamId;
@@ -2131,9 +2360,12 @@ class FootballManagerApp {
     awayName: string;
     roundLabel: string;
     benchPool: Player[];
+    ladderMeta?: ChallengeResponse;
   }): void {
-    const state = createMatchState(opts.scenario, this.settings.staminaEnabled);
-    state.seed = opts.seed;
+    // Authoritative ladder matches always start fresh (fitnessCostEnabled = false) for 100% Worker parity
+    const fitnessCostEnabled = opts.mode === 'ladder' ? false : this.settings.staminaEnabled;
+    const state = createMatchState(opts.scenario, fitnessCostEnabled);
+    state.seed = opts.seed | 0;
     state.events = [];
     const firstKickoff: TeamId = (state.seed & 1) === 0 ? 'HOME' : 'AWAY';
     triggerRestart(state, 'KICKOFF', firstKickoff, 0, 0, 1);
@@ -2167,6 +2399,7 @@ class FootballManagerApp {
       ballTrail: [],
       goalFlash: null,
       recentSkillCallout: null,
+      ladderMeta: opts.ladderMeta,
       lastEventCount: 0,
     };
 
@@ -2178,7 +2411,7 @@ class FootballManagerApp {
   }
 
   private triggerUserFormationSwitch(formation: FormationId): void {
-    if (!this.matchSession || this.matchSession.state.finished) return;
+    if (!this.matchSession || this.matchSession.state.finished || this.matchSession.mode === 'ladder') return;
     const teamState = this.matchSession.userSide === 'HOME' ? this.matchSession.state.home : this.matchSession.state.away;
     teamState.mastery = this.season.formationMastery[formation] ?? 0.5;
     const changed = setTeamFormation(this.matchSession.state, this.matchSession.userSide, formation);
@@ -2190,7 +2423,7 @@ class FootballManagerApp {
   }
 
   private triggerUserMentalitySwitch(mentality: MentalityId): void {
-    if (!this.matchSession || this.matchSession.state.finished) return;
+    if (!this.matchSession || this.matchSession.state.finished || this.matchSession.mode === 'ladder') return;
     const changed = setTeamMentality(this.matchSession.state, this.matchSession.userSide, mentality);
     if (!changed) return;
     this.renderMatchHeader();
@@ -2200,7 +2433,7 @@ class FootballManagerApp {
   }
 
   private triggerUserShout(shoutId: ShoutId): void {
-    if (!this.matchSession || this.matchSession.state.finished) return;
+    if (!this.matchSession || this.matchSession.state.finished || this.matchSession.mode === 'ladder') return;
     const ok = activateShout(this.matchSession.state, this.matchSession.userSide, shoutId);
     if (!ok) {
       this.showToast('当前指令冷却中或本场次数已用完');
@@ -2215,7 +2448,7 @@ class FootballManagerApp {
 
   private performLiveSubstitution(benchPlayerId: PlayerId): void {
     const sess = this.matchSession;
-    if (!sess || sess.state.finished) return;
+    if (!sess || sess.state.finished || sess.mode === 'ladder') return;
     const teamState = sess.userSide === 'HOME' ? sess.state.home : sess.state.away;
     if (teamState.subsUsed >= 3) {
       this.showToast('本场 3 个换人名额已用完');
@@ -2427,6 +2660,53 @@ class FootballManagerApp {
       </div>
     `;
 
+    if (sess.mode === 'ladder' && sess.ladderMeta) {
+      const lm = sess.ladderMeta;
+      const deltaSign = lm.eloDelta >= 0 ? '+' : '';
+      const eloBadge = `Elo ${deltaSign}${Math.round(lm.eloDelta)}`;
+      overlay.innerHTML = `
+        <div class="settlement-card ${stateCls}">
+          <div class="settle-hero">
+            <div class="settle-hero-left">
+              <span class="settle-hero-icon"><svg width="22" height="22" aria-hidden="true"><use href="${heroIcon}"></use></svg></span>
+              <div>
+                <h3 class="settle-hero-title">${heroTitle}</h3>
+                <div class="settle-hero-sub">全服异步天梯权威实况 · ${userIsHome ? '主场' : '客场'}完赛${isWin && userGA === 0 ? ' · 零封对手' : ''}</div>
+              </div>
+            </div>
+            <span class="settle-pts-pill num">${eloBadge}</span>
+          </div>
+          <div class="settle-body">
+            ${scoreBlockHtml}
+            <div class="settlement-rows">
+              <div class="settlement-row settlement-row--total" style="padding-top:0;margin-top:0;border-top:0">
+                <span>Elo 积分变动</span>
+                <span class="num ${lm.eloDelta >= 0 ? 'text-accent' : 'text-danger'}">${Math.round(lm.eloBefore)} → ${Math.round(lm.eloAfter)}（${deltaSign}${Math.round(lm.eloDelta)}）</span>
+              </div>
+              <div class="settlement-row">
+                <span class="text-muted">最新全服排名</span>
+                <strong class="num text-gold">全服第 #${lm.newRank} 名</strong>
+              </div>
+              <div class="settlement-row">
+                <span class="text-muted">60Hz 边缘权威校验</span>
+                <span class="num text-sec">完全一致（${lm.authoritative.homeScore} : ${lm.authoritative.awayScore}）</span>
+              </div>
+            </div>
+            <button id="btn-ladder-return" class="btn-primary-cta" type="button">返回全服天梯榜</button>
+          </div>
+        </div>
+      `;
+      overlay.hidden = false;
+      document.getElementById('btn-ladder-return')?.addEventListener('click', () => {
+        this.matchSession = null;
+        overlay.hidden = true;
+        this.leagueSubTab = 'online';
+        void this.fetchLadderStandings(true);
+        this.switchView('league');
+      });
+      return;
+    }
+
     if (sess.mode === 'exhibition') {
       overlay.innerHTML = `
         <div class="settlement-card ${stateCls}">
@@ -2606,42 +2886,49 @@ class FootballManagerApp {
     if (halfEl) halfEl.textContent = st.finished ? '终场' : st.half === 1 ? '上半场' : '下半场';
 
     const isUserHome = sess.userSide === 'HOME';
-    const isLeague = sess.mode === 'league';
+    const isManagedSide = sess.mode === 'league' || sess.mode === 'ladder';
     const bugEl = document.getElementById('broadcast-bug');
-    if (bugEl) bugEl.dataset.userSide = isLeague ? sess.userSide : 'HOME';
+    if (bugEl) bugEl.dataset.userSide = isManagedSide ? sess.userSide : 'HOME';
 
     const homeBlock = document.getElementById('bug-home-block');
     const awayBlock = document.getElementById('bug-away-block');
-    homeBlock?.classList.toggle('is-user-team', isLeague && isUserHome);
-    awayBlock?.classList.toggle('is-user-team', isLeague && !isUserHome);
+    homeBlock?.classList.toggle('is-user-team', isManagedSide && isUserHome);
+    awayBlock?.classList.toggle('is-user-team', isManagedSide && !isUserHome);
 
     const homeSideTag = document.getElementById('bug-home-side-tag');
     const awaySideTag = document.getElementById('bug-away-side-tag');
     if (homeSideTag) {
-      homeSideTag.hidden = !(isLeague && isUserHome);
+      homeSideTag.hidden = !(isManagedSide && isUserHome);
       homeSideTag.textContent = '我方 · 主场';
     }
     if (awaySideTag) {
-      awaySideTag.hidden = !(isLeague && !isUserHome);
+      awaySideTag.hidden = !(isManagedSide && !isUserHome);
       awaySideTag.textContent = '我方 · 客场';
     }
 
     // Place Red User Crest (#icon-crest-home) on OUR club side and Blue Rival Crest (#icon-crest-away) on Opponent side
     const homeCrestUse = document.getElementById('bug-home-crest-use');
     const awayCrestUse = document.getElementById('bug-away-crest-use');
-    const homeCrestHref = !isLeague || isUserHome ? '#icon-crest-home' : '#icon-crest-away';
-    const awayCrestHref = !isLeague || isUserHome ? '#icon-crest-away' : '#icon-crest-home';
+    const homeCrestHref = !isManagedSide || isUserHome ? '#icon-crest-home' : '#icon-crest-away';
+    const awayCrestHref = !isManagedSide || isUserHome ? '#icon-crest-away' : '#icon-crest-home';
     homeCrestUse?.setAttribute('href', homeCrestHref);
     awayCrestUse?.setAttribute('href', awayCrestHref);
 
     const homeMonoEl = document.getElementById('crest-home-mono');
     const awayMonoEl = document.getElementById('crest-away-mono');
     if (homeMonoEl) {
-      homeMonoEl.textContent = isLeague ? this.season.clubMonogram : deriveClubMonogram(sess.homeName);
+      homeMonoEl.textContent = isManagedSide
+        ? (sess.mode === 'ladder' && sess.ladderMeta
+            ? (isUserHome ? sess.ladderMeta.homeSnapshot.clubMonogram : sess.ladderMeta.awaySnapshot.clubMonogram)
+            : this.season.clubMonogram)
+        : deriveClubMonogram(sess.homeName);
     }
     if (awayMonoEl) {
       const oppName = isUserHome ? sess.awayName : sess.homeName;
-      awayMonoEl.textContent = deriveClubMonogram(isLeague ? oppName : sess.awayName);
+      awayMonoEl.textContent =
+        sess.mode === 'ladder' && sess.ladderMeta
+          ? (isUserHome ? sess.ladderMeta.awaySnapshot.clubMonogram : sess.ladderMeta.homeSnapshot.clubMonogram)
+          : deriveClubMonogram(isManagedSide ? oppName : sess.awayName);
     }
 
     const matchSoundBtn = document.getElementById('btn-match-sound-toggle');
@@ -2869,10 +3156,17 @@ class FootballManagerApp {
     if (!sess) return;
     const st = sess.state;
     const userTeam = sess.userSide === 'HOME' ? st.home : st.away;
+    const isLockedLadder = sess.mode === 'ladder';
+    const dockEl = document.querySelector('.touchline-dock');
+    dockEl?.classList.toggle('is-ladder-locked', isLockedLadder);
 
     // 1. Live Formation + 3 Tactical Mentalities switcher
     const curFormEl = document.getElementById('dock-current-formation');
-    if (curFormEl) curFormEl.textContent = `${userTeam.formation} · ${MENTALITY_CONFIG[userTeam.mentality].labelZh}`;
+    if (curFormEl) {
+      curFormEl.innerHTML = isLockedLadder
+        ? `<span class="ladder-lock-pill">全服天梯权威实况 · 赛前战术已锁定</span>`
+        : `${userTeam.formation} · ${MENTALITY_CONFIG[userTeam.mentality].labelZh}`;
+    }
 
     const formGrid = document.getElementById('dock-formation-grid');
     if (formGrid) {
@@ -2880,16 +3174,18 @@ class FootballManagerApp {
         .map((fid) => {
           const sel = userTeam.formation === fid;
           return `
-            <button class="formation-btn ${sel ? 'is-selected' : ''}" data-live-form="${fid}" type="button">
+            <button class="formation-btn ${sel ? 'is-selected' : ''}" data-live-form="${fid}" ${isLockedLadder ? 'disabled' : ''} type="button">
               <span class="formation-code num">${fid}</span>
               <span class="formation-name">${FORMATION_SHORT_DESC[fid]}</span>
             </button>
           `;
         })
         .join('');
-      formGrid.querySelectorAll<HTMLButtonElement>('[data-live-form]').forEach((b) => {
-        b.addEventListener('click', () => this.triggerUserFormationSwitch(b.dataset.liveForm as FormationId));
-      });
+      if (!isLockedLadder) {
+        formGrid.querySelectorAll<HTMLButtonElement>('[data-live-form]').forEach((b) => {
+          b.addEventListener('click', () => this.triggerUserFormationSwitch(b.dataset.liveForm as FormationId));
+        });
+      }
     }
 
     const mentGrid = document.getElementById('dock-mentality-grid');
@@ -2898,15 +3194,17 @@ class FootballManagerApp {
         const sel = userTeam.mentality === m;
         const ui = MENTALITY_UI[m];
         return `
-          <button class="mentality-btn ${ui.cls} ${sel ? 'is-selected' : ''}" data-live-mentality="${m}" type="button" title="${MENTALITY_CONFIG[m].shortDescZh}">
+          <button class="mentality-btn ${ui.cls} ${sel ? 'is-selected' : ''}" data-live-mentality="${m}" ${isLockedLadder ? 'disabled' : ''} type="button" title="${MENTALITY_CONFIG[m].shortDescZh}">
             <span class="mentality-btn-title">${ui.title}</span>
             <span class="mentality-btn-sub">${ui.sub}</span>
           </button>
         `;
       }).join('');
-      mentGrid.querySelectorAll<HTMLButtonElement>('[data-live-mentality]').forEach((b) => {
-        b.addEventListener('click', () => this.triggerUserMentalitySwitch(b.dataset.liveMentality as MentalityId));
-      });
+      if (!isLockedLadder) {
+        mentGrid.querySelectorAll<HTMLButtonElement>('[data-live-mentality]').forEach((b) => {
+          b.addEventListener('click', () => this.triggerUserMentalitySwitch(b.dataset.liveMentality as MentalityId));
+        });
+      }
     }
 
     // 2. 3 Touchline shouts
@@ -2921,7 +3219,7 @@ class FootballManagerApp {
         const cdSec = onCd ? Math.ceil((userTeam.shoutCooldownUntil - st.tick) / 60) : 0;
 
         return `
-          <button class="shout-card ${isAct ? 'is-active' : ''}" data-live-shout="${sh.id}" type="button">
+          <button class="shout-card ${isAct ? 'is-active' : ''}" data-live-shout="${sh.id}" ${isLockedLadder ? 'disabled' : ''} type="button">
             <div class="shout-head"><span class="keycap num">${sh.key}</span><span class="shout-name">${sh.title}</span></div>
             <div class="shout-eff">${sh.eff}</div>
             ${
@@ -2931,26 +3229,29 @@ class FootballManagerApp {
                     <span class="num text-accent fw-700" style="font-size:11.5px">${remSec}s</span>
                   </div>
                   <div class="shout-foot">生效中 · 剩余 ${userTeam.shoutsLeft}/3</div>`
-                : `<div class="shout-foot">${onCd ? `冷却 ${cdSec}s · ` : ''}剩余 ${userTeam.shoutsLeft}/3</div>`
+                : `<div class="shout-foot">${isLockedLadder ? '权威实况已锁定' : `${onCd ? `冷却 ${cdSec}s · ` : ''}剩余 ${userTeam.shoutsLeft}/3`}</div>`
             }
           </button>
         `;
       }).join('');
 
-      shoutGrid.querySelectorAll<HTMLButtonElement>('[data-live-shout]').forEach((b) => {
-        b.addEventListener('click', () => this.triggerUserShout(b.dataset.liveShout as ShoutId));
-      });
+      if (!isLockedLadder) {
+        shoutGrid.querySelectorAll<HTMLButtonElement>('[data-live-shout]').forEach((b) => {
+          b.addEventListener('click', () => this.triggerUserShout(b.dataset.liveShout as ShoutId));
+        });
+      }
     }
 
     // 3. Generalized Live Substitution Bench
     const targetChip = document.getElementById('sub-selected-chip');
     const targetText = document.getElementById('sub-target-text');
     const remEl = document.getElementById('sub-remaining-count');
-    if (remEl) remEl.textContent = `${Math.max(0, 3 - userTeam.subsUsed)}/3`;
+    if (remEl) remEl.textContent = isLockedLadder ? '已锁定' : `${Math.max(0, 3 - userTeam.subsUsed)}/3`;
 
-    const selectedRt = sess.selectedSubOutId
-      ? st.players.find((p) => p.team === sess.userSide && p.player.id === sess.selectedSubOutId) ?? null
-      : null;
+    const selectedRt =
+      !isLockedLadder && sess.selectedSubOutId
+        ? st.players.find((p) => p.team === sess.userSide && p.player.id === sess.selectedSubOutId) ?? null
+        : null;
 
     if (targetChip && targetText) {
       if (selectedRt) {
@@ -2964,7 +3265,13 @@ class FootballManagerApp {
     const subList = document.getElementById('dock-sub-list');
     if (subList) {
       if (sess.benchPool.length === 0) {
-        subList.innerHTML = `<div class="text-muted" style="padding:14px 4px;font-size:12px">${sess.mode === 'exhibition' ? '展示赛模式不设替补换人' : '替补席已全部登场'}</div>`;
+        subList.innerHTML = `<div class="text-muted" style="padding:14px 4px;font-size:12px">${
+          sess.mode === 'ladder'
+            ? '全服天梯权威实况：赛前阵容与战术已锁定，支持 1×/2×/4×、暂停、视角切换与踢完本场'
+            : sess.mode === 'exhibition'
+              ? '展示赛模式不设替补换人'
+              : '替补席已全部登场'
+        }</div>`;
       } else {
         subList.innerHTML = sess.benchPool
           .slice(0, 3)
@@ -3071,8 +3378,8 @@ class FootballManagerApp {
     this.matchRenderer.render({
       layout: 'match_5v5',
       displayMode: sess.displayMode,
-      staminaEnabled: this.settings.staminaEnabled,
-      userTeam: sess.mode === 'league' ? sess.userSide : null,
+      staminaEnabled: sess.state.config.stamina.enabled,
+      userTeam: sess.mode === 'league' || sess.mode === 'ladder' ? sess.userSide : null,
       showSchoolTrim: true,
       players: tokens,
       ball: { x: st.ball.x, y: st.ball.y, trail: sess.ballTrail },
@@ -3735,129 +4042,312 @@ class FootballManagerApp {
   }
 
   // --------------------------------------------------------------------------
-  // TAB 5: LEAGUE STANDINGS + CROSS-ALGORITHM ARENA TELEMETRY & EXHIBITION
+  // TAB 5: LEAGUE STANDINGS + GLOBAL ONLINE ASYNC LADDER + CROSS-ALGORITHM ARENA
   // --------------------------------------------------------------------------
 
   private renderLeagueView(): void {
     const titleEl = document.getElementById('league-title');
     const metaEl = document.getElementById('league-season-meta');
     const isOffseason = this.season.phase === 'OFFSEASON';
-    if (titleEl) titleEl.textContent = `${DIVISION_NAMES[this.season.division]}积分榜`;
-    if (metaEl) {
-      metaEl.textContent = isOffseason
-        ? `第 ${this.season.season} 赛季已完结 · 共 ${LEAGUE_ROUNDS_PER_SEASON} 轮`
-        : `第 ${this.season.season} 赛季 · 第 ${this.season.week}/${LEAGUE_ROUNDS_PER_SEASON} 轮`;
-    }
+    const isOnlineTab = this.leagueSubTab === 'online';
 
-    const sorted = getSortedStandings(this.season);
-    const userIdx = sorted.findIndex((s) => s.teamId === USER_CLUB_ID);
+    // Sync 2-mode pill tabs
+    document.querySelectorAll<HTMLButtonElement>('#league-mode-tabs [data-league-mode]').forEach((btn) => {
+      const act = btn.dataset.leagueMode === this.leagueSubTab;
+      btn.classList.toggle('is-active', act);
+      btn.setAttribute('aria-selected', String(act));
+    });
+
+    const sortedLocal = getSortedStandings(this.season);
+    const userIdx = sortedLocal.findIndex((s) => s.teamId === USER_CLUB_ID);
     const userRank = Math.max(1, userIdx + 1);
-    const userRow = sorted[userIdx] ?? sorted[0];
+    const userRow = sortedLocal[userIdx] ?? sortedLocal[0];
 
     const headAct = document.getElementById('league-head-actions');
     const bannerEl = document.getElementById('league-offseason-banner');
-    if (isOffseason) {
-      if (headAct) headAct.innerHTML = '';
-      if (bannerEl && userRow) {
-        const gd = userRow.gf - userRow.ga;
-        const gdStr = gd >= 0 ? `+${gd}` : `${gd}`;
-        const canPromote = this.season.division > 1 && userRank <= 2;
-        const willRelegate = this.season.division < 3 && userRank >= 7;
-        const badgeText =
-          userRank === 1
-            ? this.season.division === 1
-              ? '超级联赛冠军！'
-              : '冠军 · 升级！'
-            : canPromote
-              ? '前二升级区'
-              : willRelegate
-                ? '降级重整区'
-                : '保级完赛';
-        const badgeCls = userRank === 1 ? 'is-gold' : willRelegate ? 'is-danger' : '';
-        const iconHref = userRank <= 2 ? '#icon-trophy' : '#icon-star';
-        bannerEl.hidden = false;
-        bannerEl.innerHTML = `
-          <div class="offseason-banner-left">
-            <span class="offseason-banner-icon"><svg width="22" height="22" aria-hidden="true"><use href="${iconHref}"></use></svg></span>
-            <div>
-              <div class="offseason-banner-head">
-                <h3 class="offseason-banner-title">第 ${this.season.season} 赛季完结 · 最终第 ${userRank} 名</h3>
-                <span class="offseason-rank-badge ${badgeCls}">${badgeText}</span>
-              </div>
-              <div class="offseason-banner-sub num">${DIVISION_NAMES[this.season.division]} · ${userRow.pts} 积分 · 进 ${userRow.gf} 失 ${userRow.ga} · 净胜球 ${gdStr}</div>
+    const onlineHeroEl = document.getElementById('league-online-hero');
+    const standingsMount = document.getElementById('league-standings-mount');
+    const fixMount = document.getElementById('league-fixtures-mount');
+
+    // Always surface Local Season-End Offseason Banner if local season finished so user never misses settlement
+    if (isOffseason && bannerEl && userRow) {
+      const gd = userRow.gf - userRow.ga;
+      const gdStr = gd >= 0 ? `+${gd}` : `${gd}`;
+      const canPromote = this.season.division > 1 && userRank <= 2;
+      const willRelegate = this.season.division < 3 && userRank >= 7;
+      const badgeText =
+        userRank === 1
+          ? this.season.division === 1
+            ? '超级联赛冠军！'
+            : '冠军 · 升级！'
+          : canPromote
+            ? '前二升级区'
+            : willRelegate
+              ? '降级重整区'
+              : '保级完赛';
+      const badgeCls = userRank === 1 ? 'is-gold' : willRelegate ? 'is-danger' : '';
+      const iconHref = userRank <= 2 ? '#icon-trophy' : '#icon-star';
+      bannerEl.hidden = false;
+      bannerEl.innerHTML = `
+        <div class="offseason-banner-left">
+          <span class="offseason-banner-icon"><svg width="22" height="22" aria-hidden="true"><use href="${iconHref}"></use></svg></span>
+          <div>
+            <div class="offseason-banner-head">
+              <h3 class="offseason-banner-title">第 ${this.season.season} 赛季完结 · 最终第 ${userRank} 名</h3>
+              <span class="offseason-rank-badge ${badgeCls}">${badgeText}</span>
             </div>
+            <div class="offseason-banner-sub num">${DIVISION_NAMES[this.season.division]} · ${userRow.pts} 积分 · 进 ${userRow.gf} 失 ${userRow.ga} · 净胜球 ${gdStr}</div>
           </div>
-          <button id="btn-advance-offseason" class="btn-primary-cta btn-offseason-settle" type="button">
-            <span>休赛期结算 · 开启第 ${this.season.season + 1} 赛季</span>
-            <svg width="14" height="14" aria-hidden="true"><use href="#icon-play"></use></svg>
-          </button>
-        `;
-        document.getElementById('btn-advance-offseason')?.addEventListener('click', () => {
-          this.handleAdvanceOffseason();
-        });
-      }
-    } else {
-      if (bannerEl) {
-        bannerEl.hidden = true;
-        bannerEl.innerHTML = '';
+        </div>
+        <button id="btn-advance-offseason" class="btn-primary-cta btn-offseason-settle" type="button">
+          <span>休赛期结算 · 开启第 ${this.season.season + 1} 赛季</span>
+          <svg width="14" height="14" aria-hidden="true"><use href="#icon-play"></use></svg>
+        </button>
+      `;
+      document.getElementById('btn-advance-offseason')?.addEventListener('click', () => {
+        this.handleAdvanceOffseason();
+      });
+    } else if (bannerEl) {
+      bannerEl.hidden = true;
+      bannerEl.innerHTML = '';
+    }
+
+    if (isOnlineTab) {
+      // ---------------------- ONLINE GLOBAL ASYNC LADDER ----------------------
+      if (titleEl) titleEl.textContent = '全服异步在线天梯';
+      if (metaEl) {
+        metaEl.textContent = this.ladderStandings
+          ? `共 ${this.ladderStandings.clubs.length} 支战队（${this.ladderStandings.totalHumanClubs} 支真人）· 累计 ${this.ladderStandings.totalMatches} 场权威 60Hz 实测`
+          : this.isOnlineRuntime()
+            ? 'Cloudflare 全球边缘 60Hz 权威演算 · 异步挑战全服真人与 AI 战队'
+            : '本地离线模式 · 线上部署自动开启全服天梯';
       }
       if (headAct) {
-        headAct.innerHTML = `<button id="btn-go-matchday" class="btn-secondary" type="button">进入第 ${this.season.week} 轮比赛</button>`;
-        document.getElementById('btn-go-matchday')?.addEventListener('click', () => this.handleConfirmTrainingAndKickoff());
+        headAct.innerHTML = this.isOnlineRuntime()
+          ? `<button id="btn-ladder-refresh" class="btn-secondary" ${this.ladderLoading ? 'disabled' : ''} type="button">${this.ladderLoading ? '刷新中…' : '刷新榜单'}</button>`
+          : '';
+        document.getElementById('btn-ladder-refresh')?.addEventListener('click', () => {
+          void this.fetchLadderStandings(false);
+        });
       }
-    }
 
-    // Standings table
-    const standingsMount = document.getElementById('league-standings-mount');
-    if (standingsMount) {
-      standingsMount.innerHTML = `
-        <table class="data-table">
-          <thead>
-            <tr><th>#</th><th>俱乐部</th><th>赛</th><th>进/失</th><th>净胜</th><th>积分</th></tr>
-          </thead>
-          <tbody>
-            ${sorted
-              .map(
-                (s, i) => `
-                <tr class="${s.teamId === USER_CLUB_ID ? 'is-user-club' : ''}">
-                  <td class="num">${i + 1}</td>
-                  <td>${s.name}</td>
-                  <td class="num">${s.played}</td>
-                  <td class="num">${s.gf} / ${s.ga}</td>
-                  <td class="num">${s.gf - s.ga >= 0 ? '+' : ''}${s.gf - s.ga}</td>
-                  <td class="num text-accent">${s.pts}</td>
-                </tr>
-              `,
-              )
+      if (!this.isOnlineRuntime() || (!this.ladderStandings && this.ladderOfflineReason)) {
+        if (onlineHeroEl) {
+          onlineHeroEl.hidden = true;
+          onlineHeroEl.innerHTML = '';
+        }
+        if (standingsMount) {
+          standingsMount.innerHTML = `
+            <div class="ladder-offline-card">
+              <span class="ladder-offline-badge">本地离线模式</span>
+              <h3 class="panel-title">${this.ladderOfflineReason ?? '本地离线模式 · 线上部署自动开启全服天梯'}</h3>
+              <p class="text-sec" style="margin:0;font-size:12.5px;line-height:1.5">
+                本地 14 轮生涯、训练场、阵容战术与 60Hz 比赛引擎均完全支持离线游玩；访问线上站点即可自动连接全服异步天梯与 Elo 排行榜。
+              </p>
+              <button id="btn-switch-local-career" class="btn-primary-cta" style="width:auto;height:36px;padding:0 18px;font-size:13px" type="button">切换至本地 14 轮生涯</button>
+            </div>
+          `;
+          document.getElementById('btn-switch-local-career')?.addEventListener('click', () => {
+            this.leagueSubTab = 'local';
+            this.renderLeagueView();
+          });
+        }
+        if (fixMount) fixMount.innerHTML = '';
+      } else {
+        const stData = this.ladderStandings;
+        const clubs = stData?.clubs ?? [];
+        const myIdx = clubs.findIndex((c) => c.clubId === this.ladderIdentity.clubId);
+        const myClub = myIdx >= 0 ? clubs[myIdx] : null;
+        const myRank = myIdx >= 0 ? myIdx + 1 : null;
+
+        if (onlineHeroEl) {
+          onlineHeroEl.hidden = false;
+          onlineHeroEl.innerHTML = `
+            <div class="ladder-hero-stats">
+              <div class="ladder-hero-main">
+                <span class="ladder-mono-chip is-self">${this.season.clubMonogram || deriveClubMonogram(this.season.clubName)}</span>
+                <span>${this.season.clubName}</span>
+                ${
+                  myClub && myRank
+                    ? `<span class="text-gold num">全服 #${myRank} / ${clubs.length}</span>
+                       <span class="text-accent num">Elo ${Math.round(myClub.elo)}</span>`
+                    : `<span class="text-muted">尚未上榜</span>`
+                }
+              </div>
+              <div class="ladder-hero-sub num">
+                ${
+                  myClub
+                    ? `战绩 ${myClub.wins}胜 ${myClub.draws}平 ${myClub.losses}负 · 进 ${myClub.goalsFor} 失 ${myClub.goalsAgainst} · 阵型 ${myClub.formation} ${MENTALITY_CONFIG[myClub.mentality]?.labelZh ?? ''}`
+                    : `同步当前首发（${this.season.activeTactics.formation} · ${MENTALITY_CONFIG[this.season.defaultMentality ?? 'BALANCED'].labelZh}）即可加入全服 Elo 排行榜`
+                }
+              </div>
+            </div>
+            <div class="ladder-hero-actions">
+              <button id="btn-ladder-sync" class="btn-secondary" ${this.ladderBusy ? 'disabled' : ''} type="button">${this.ladderBusy ? '处理中…' : myClub ? '同步当前战队' : '同步战队上榜'}</button>
+              <button id="btn-ladder-quickmatch" class="btn-primary-cta btn-ladder-match" ${this.ladderBusy ? 'disabled' : ''} type="button">
+                <span>${this.ladderBusy ? '边缘演算中…' : '匹配相近 Elo 对手开打'}</span>
+                <svg width="13" height="13" aria-hidden="true"><use href="#icon-play"></use></svg>
+              </button>
+            </div>
+          `;
+          document.getElementById('btn-ladder-sync')?.addEventListener('click', () => {
+            void this.syncClubToLadder(false);
+          });
+          document.getElementById('btn-ladder-quickmatch')?.addEventListener('click', () => {
+            void this.challengeLadderOpponent();
+          });
+        }
+
+        if (standingsMount) {
+          if (this.ladderLoading && clubs.length === 0) {
+            standingsMount.innerHTML = `<div class="text-muted" style="padding:28px;text-align:center">正在连接 Cloudflare 边缘节点加载全服天梯榜…</div>`;
+          } else {
+            standingsMount.innerHTML = `
+              <table class="data-table">
+                <thead>
+                  <tr><th>#</th><th>战队</th><th>阵型 / 策略</th><th>主流派</th><th>胜-平-负</th><th>净胜</th><th>Elo</th><th style="text-align:right">对战</th></tr>
+                </thead>
+                <tbody>
+                  ${clubs
+                    .map((c, idx) => {
+                      const isSelf = c.clubId === this.ladderIdentity.clubId;
+                      const gd = c.goalsFor - c.goalsAgainst;
+                      const mentLabel = MENTALITY_CONFIG[c.mentality]?.labelZh ?? c.mentality;
+                      return `
+                        <tr class="${isSelf ? 'is-user-club' : ''}">
+                          <td class="num">${idx + 1}</td>
+                          <td>
+                            <span class="ladder-club-cell">
+                              <span class="ladder-mono-chip ${isSelf ? 'is-self' : ''}">${c.clubMonogram}</span>
+                              <span>${c.clubName}</span>
+                              <span class="ladder-type-pill ${c.isBot ? 'is-bot' : 'is-human'}">${c.isBot ? 'AI' : '真人'}</span>
+                            </span>
+                          </td>
+                          <td class="num text-sec">${c.formation} · ${mentLabel}</td>
+                          <td>${renderSchoolBadgeHtml(c.primarySpecies)}</td>
+                          <td class="num">${c.wins}-${c.draws}-${c.losses}</td>
+                          <td class="num">${gd >= 0 ? '+' : ''}${gd}</td>
+                          <td class="num text-gold fw-700">${Math.round(c.elo)}</td>
+                          <td style="text-align:right">
+                            ${
+                              isSelf
+                                ? `<span class="text-accent" style="font-size:11px;font-weight:700">我方</span>`
+                                : `<button class="btn-ladder-challenge" data-challenge-club="${c.clubId}" ${this.ladderBusy ? 'disabled' : ''} type="button">挑战 ▶</button>`
+                            }
+                          </td>
+                        </tr>
+                      `;
+                    })
+                    .join('')}
+                </tbody>
+              </table>
+            `;
+            standingsMount.querySelectorAll<HTMLButtonElement>('[data-challenge-club]').forEach((b) => {
+              b.addEventListener('click', () => {
+                void this.challengeLadderOpponent(b.dataset.challengeClub!);
+              });
+            });
+          }
+        }
+
+        if (fixMount) {
+          const recent = stData?.recentMatches ?? [];
+          fixMount.innerHTML = `
+            <div class="section-head"><h3 class="section-title">最近全服战报</h3><span class="text-muted">边缘 60Hz 权威实测</span></div>
+            ${
+              recent.length === 0
+                ? `<div class="text-muted" style="font-size:12px">暂无全服对战记录，点击上方「匹配相近 Elo 对手开打」打响第一战！</div>`
+                : `<div class="fixture-list">
+                    ${recent
+                      .slice(0, 6)
+                      .map((m) => {
+                        const isMine =
+                          m.homeClubId === this.ladderIdentity.clubId || m.awayClubId === this.ladderIdentity.clubId;
+                        const hDelta = `${m.homeEloDelta >= 0 ? '+' : ''}${Math.round(m.homeEloDelta)}`;
+                        const aDelta = `${m.awayEloDelta >= 0 ? '+' : ''}${Math.round(m.awayEloDelta)}`;
+                        return `
+                          <div class="fixture-item ${isMine ? 'is-user' : ''}">
+                            <span>${m.homeClubName} <small class="num text-muted">(${hDelta})</small></span>
+                            <strong class="num">${m.homeScore} : ${m.awayScore}</strong>
+                            <span><small class="num text-muted">(${aDelta})</small> ${m.awayClubName}</span>
+                          </div>
+                        `;
+                      })
+                      .join('')}
+                  </div>`
+            }
+          `;
+        }
+      }
+    } else {
+      // ---------------------- LOCAL 14-ROUND CAREER ----------------------
+      if (titleEl) titleEl.textContent = `${DIVISION_NAMES[this.season.division]}积分榜`;
+      if (metaEl) {
+        metaEl.textContent = isOffseason
+          ? `第 ${this.season.season} 赛季已完结 · 共 ${LEAGUE_ROUNDS_PER_SEASON} 轮`
+          : `第 ${this.season.season} 赛季 · 第 ${this.season.week}/${LEAGUE_ROUNDS_PER_SEASON} 轮`;
+      }
+      if (onlineHeroEl) {
+        onlineHeroEl.hidden = true;
+        onlineHeroEl.innerHTML = '';
+      }
+      if (headAct) {
+        if (isOffseason) {
+          headAct.innerHTML = '';
+        } else {
+          headAct.innerHTML = `<button id="btn-go-matchday" class="btn-secondary" type="button">进入第 ${this.season.week} 轮比赛</button>`;
+          document.getElementById('btn-go-matchday')?.addEventListener('click', () => this.handleConfirmTrainingAndKickoff());
+        }
+      }
+
+      if (standingsMount) {
+        standingsMount.innerHTML = `
+          <table class="data-table">
+            <thead>
+              <tr><th>#</th><th>俱乐部</th><th>赛</th><th>进/失</th><th>净胜</th><th>积分</th></tr>
+            </thead>
+            <tbody>
+              ${sortedLocal
+                .map(
+                  (s, i) => `
+                  <tr class="${s.teamId === USER_CLUB_ID ? 'is-user-club' : ''}">
+                    <td class="num">${i + 1}</td>
+                    <td>${s.name}</td>
+                    <td class="num">${s.played}</td>
+                    <td class="num">${s.gf} / ${s.ga}</td>
+                    <td class="num">${s.gf - s.ga >= 0 ? '+' : ''}${s.gf - s.ga}</td>
+                    <td class="num text-accent">${s.pts}</td>
+                  </tr>
+                `,
+                )
+                .join('')}
+            </tbody>
+          </table>
+        `;
+      }
+
+      if (fixMount) {
+        const clubName = (id: string) =>
+          id === USER_CLUB_ID ? this.season.clubName : (this.season.aiClubs.find((c) => c.teamId === id)?.name ?? id);
+        const roundFx = this.season.fixtures.filter((f) => f.week === this.season.week);
+        fixMount.innerHTML = `
+          <div class="section-head"><h3 class="section-title">第 ${this.season.week} 轮对阵</h3></div>
+          <div class="fixture-list">
+            ${roundFx
+              .map((f) => {
+                const isUser = f.homeTeamId === USER_CLUB_ID || f.awayTeamId === USER_CLUB_ID;
+                return `
+                  <div class="fixture-item ${isUser ? 'is-user' : ''}">
+                    <span>${clubName(f.homeTeamId)}</span>
+                    <strong class="num">${f.played && f.score ? `${f.score[0]} : ${f.score[1]}` : 'VS'}</strong>
+                    <span>${clubName(f.awayTeamId)}</span>
+                  </div>
+                `;
+              })
               .join('')}
-          </tbody>
-        </table>
-      `;
-    }
-
-    // Current round fixtures
-    const fixMount = document.getElementById('league-fixtures-mount');
-    if (fixMount) {
-      const clubName = (id: string) =>
-        id === USER_CLUB_ID ? this.season.clubName : (this.season.aiClubs.find((c) => c.teamId === id)?.name ?? id);
-      const roundFx = this.season.fixtures.filter((f) => f.week === this.season.week);
-      fixMount.innerHTML = `
-        <div class="section-head"><h3 class="section-title">第 ${this.season.week} 轮对阵</h3></div>
-        <div class="fixture-list">
-          ${roundFx
-            .map((f) => {
-              const isUser = f.homeTeamId === USER_CLUB_ID || f.awayTeamId === USER_CLUB_ID;
-              return `
-                <div class="fixture-item ${isUser ? 'is-user' : ''}">
-                  <span>${clubName(f.homeTeamId)}</span>
-                  <strong class="num">${f.played && f.score ? `${f.score[0]} : ${f.score[1]}` : 'VS'}</strong>
-                  <span>${clubName(f.awayTeamId)}</span>
-                </div>
-              `;
-            })
-            .join('')}
-        </div>
-      `;
+          </div>
+        `;
+      }
     }
 
     // Cross-Algorithm Exhibition Launcher
@@ -3893,38 +4383,95 @@ class FootballManagerApp {
       });
     }
 
-    // Verified Arena Benchmark Report Table (from arena_report.json)
+    // Right Arena Species Leaderboard (Live Global DO Stats vs 144-Match Baseline)
+    const hasGlobalSpecies = Boolean(
+      this.ladderStandings &&
+        this.ladderStandings.totalMatches > 0 &&
+        this.ladderStandings.speciesLeaderboard.length > 0,
+    );
+    const modePillsEl = document.getElementById('arena-species-mode');
+    if (modePillsEl) {
+      if (hasGlobalSpecies) {
+        modePillsEl.hidden = false;
+        modePillsEl.innerHTML = `
+          <button class="arena-mode-btn ${this.arenaSpeciesMode === 'live' ? 'is-active' : ''}" data-arena-mode="live" type="button">全服实战</button>
+          <button class="arena-mode-btn ${this.arenaSpeciesMode === 'baseline' ? 'is-active' : ''}" data-arena-mode="baseline" type="button">144场基线</button>
+        `;
+        modePillsEl.querySelectorAll<HTMLButtonElement>('[data-arena-mode]').forEach((b) => {
+          b.addEventListener('click', () => {
+            this.arenaSpeciesMode = b.dataset.arenaMode === 'baseline' ? 'baseline' : 'live';
+            this.renderLeagueView();
+          });
+        });
+      } else {
+        modePillsEl.hidden = true;
+        modePillsEl.innerHTML = '';
+      }
+    }
+
     const arenaMount = document.getElementById('arena-species-mount');
     if (arenaMount) {
-      arenaMount.innerHTML = `
-        <div class="text-muted" style="font-size:11.5px;margin-bottom:10px">
-          基线实测：${ARENA_REPORT.totalMatches} 场镜像 5v5 循环赛（每对 ${ARENA_REPORT.matchesPerPair} 场 · 同物理引擎）
-        </div>
-        ${ARENA_REPORT.standings
-          .map(
-            (s, i) => `
-            <div class="species-card">
-              <div class="species-card-top">
-                <div style="display:flex;align-items:center;gap:8px">
-                  <span class="num text-muted">#${i + 1}</span>
-                  ${renderSchoolBadgeHtml(s.species)}
-                  <span class="text-muted num">${s.paramCount} 参数</span>
+      if (hasGlobalSpecies && this.arenaSpeciesMode === 'live' && this.ladderStandings) {
+        const liveRows = this.ladderStandings.speciesLeaderboard;
+        arenaMount.innerHTML = `
+          <div class="text-muted" style="font-size:11.5px;margin-bottom:10px">
+            全服实战跨算法流派榜（累计 ${this.ladderStandings.totalMatches} 场边缘 60Hz 实测）
+          </div>
+          ${liveRows
+            .map((s, i) => {
+              const wr = s.matches > 0 ? ((s.wins / s.matches) * 100).toFixed(1) : '0.0';
+              const gPm = s.matches > 0 ? (s.goalsFor / s.matches).toFixed(2) : '0.00';
+              return `
+                <div class="species-card">
+                  <div class="species-card-top">
+                    <div style="display:flex;align-items:center;gap:8px">
+                      <span class="num text-muted">#${i + 1}</span>
+                      ${renderSchoolBadgeHtml(s.species)}
+                      <span class="text-muted num">${s.matches} 场</span>
+                    </div>
+                    <strong class="num text-gold" style="font-size:15px">均 Elo ${Math.round(s.avgElo)}</strong>
+                  </div>
+                  <div class="species-card-stats num">
+                    <span>胜率 ${wr}%</span>
+                    <span>场均 ${gPm} 球</span>
+                    <span>${s.wins}胜 ${s.draws}平 ${s.losses}负</span>
+                  </div>
                 </div>
-                <strong class="num text-gold" style="font-size:15px">Elo ${Math.round(s.elo)}</strong>
+              `;
+            })
+            .join('')}
+        `;
+      } else {
+        arenaMount.innerHTML = `
+          <div class="text-muted" style="font-size:11.5px;margin-bottom:10px">
+            基线实测：${ARENA_REPORT.totalMatches} 场镜像 5v5 循环赛（每对 ${ARENA_REPORT.matchesPerPair} 场 · 同物理引擎）
+          </div>
+          ${ARENA_REPORT.standings
+            .map(
+              (s, i) => `
+              <div class="species-card">
+                <div class="species-card-top">
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <span class="num text-muted">#${i + 1}</span>
+                    ${renderSchoolBadgeHtml(s.species)}
+                    <span class="text-muted num">${s.paramCount} 参数</span>
+                  </div>
+                  <strong class="num text-gold" style="font-size:15px">Elo ${Math.round(s.elo)}</strong>
+                </div>
+                <div class="species-card-stats num">
+                  <span>胜率 ${s.winRatePct.toFixed(1)}%</span>
+                  <span>场均 ${s.goalsPer90.toFixed(2)} 球</span>
+                  <span>传球 ${s.passCompletionPct.toFixed(1)}%</span>
+                  <span>助攻 ${s.assistsPer90.toFixed(2)}</span>
+                  <span>角球滞留 ${s.cornerDwellPct.toFixed(2)}%</span>
+                  <span>耗时 ${s.avgComputeMsPerTick.toFixed(4)}ms</span>
+                </div>
               </div>
-              <div class="species-card-stats num">
-                <span>胜率 ${s.winRatePct.toFixed(1)}%</span>
-                <span>场均 ${s.goalsPer90.toFixed(2)} 球</span>
-                <span>传球 ${s.passCompletionPct.toFixed(1)}%</span>
-                <span>助攻 ${s.assistsPer90.toFixed(2)}</span>
-                <span>角球滞留 ${s.cornerDwellPct.toFixed(2)}%</span>
-                <span>耗时 ${s.avgComputeMsPerTick.toFixed(4)}ms</span>
-              </div>
-            </div>
-          `,
-          )
-          .join('')}
-      `;
+            `,
+            )
+            .join('')}
+        `;
+      }
     }
   }
 

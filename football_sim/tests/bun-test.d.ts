@@ -16,14 +16,39 @@ declare module 'bun:test' {
   };
 }
 
+declare module '*.json' {
+  const value: unknown;
+  export default value;
+}
+
+declare module 'bun:sqlite' {
+  export class Statement<T = Record<string, unknown>> {
+    all(...params: unknown[]): T[];
+    get(...params: unknown[]): T | null;
+    run(...params: unknown[]): { changes: number; lastInsertRowid: number | bigint };
+  }
+  export class Database {
+    constructor(filename?: string);
+    exec(query: string): void;
+    query<T = Record<string, unknown>>(sql: string): Statement<T>;
+    prepare<T = Record<string, unknown>>(sql: string): Statement<T>;
+    close(): void;
+  }
+}
+
 declare module 'node:fs' {
   export function existsSync(path: string): boolean;
   export function readFileSync(path: string, encoding: string): string;
   export function writeFileSync(path: string, data: string, encoding: string): void;
+  export function copyFileSync(src: string, dest: string): void;
+  export function mkdirSync(path: string, options?: { recursive?: boolean }): void;
+  export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void;
+  export function statSync(path: string): { size: number };
 }
 
 declare module 'node:path' {
   export function join(...paths: string[]): string;
+  export function resolve(...paths: string[]): string;
 }
 
 interface ImportMeta {

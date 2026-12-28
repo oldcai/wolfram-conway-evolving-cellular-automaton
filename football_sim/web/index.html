@@ -497,16 +497,23 @@
       <!-- 5. LEAGUE & CROSS-ALGORITHM ARENA VIEW -->
       <section id="view-league" class="view view-league" hidden aria-label="联赛天梯与算法流派榜">
         <div class="panel league-table-panel">
-          <div class="panel-head">
-            <div>
-              <h2 id="league-title" class="panel-title">业余乙级联赛积分榜</h2>
-              <span id="league-season-meta" class="text-muted">第 1 赛季 · 14 轮双循环</span>
+          <div class="panel-head league-panel-head">
+            <div class="league-head-left">
+              <div id="league-mode-tabs" class="pill-tabs" role="tablist" aria-label="天梯模式切换">
+                <button class="pill-tab" role="tab" data-league-mode="online" type="button">全服在线天梯</button>
+                <button class="pill-tab is-active" role="tab" data-league-mode="local" type="button">本地生涯 (14轮)</button>
+              </div>
+              <div class="league-title-meta">
+                <h2 id="league-title" class="panel-title">业余乙级联赛积分榜</h2>
+                <span id="league-season-meta" class="text-muted">第 1 赛季 · 14 轮双循环</span>
+              </div>
             </div>
             <div id="league-head-actions"></div>
           </div>
           <div id="league-offseason-banner" class="offseason-banner" hidden></div>
+          <div id="league-online-hero" class="ladder-online-hero" hidden></div>
           <div class="panel-sep"></div>
-          <div id="league-standings-mount" class="table-wrap"></div>
+          <div id="league-standings-mount" class="table-wrap table-wrap--grow"></div>
           <div class="panel-sep"></div>
           <div id="league-fixtures-mount" class="fixtures-wrap"></div>
         </div>
@@ -517,6 +524,7 @@
               <h2 class="panel-title">跨算法流派竞技场</h2>
               <span class="text-muted">同一 60Hz 物理引擎公平实测</span>
             </div>
+            <div id="arena-species-mode" class="arena-mode-pills" hidden></div>
           </div>
           <div class="panel-sep"></div>
           <div id="arena-exhibition-launcher" class="arena-launcher"></div>
