@@ -573,13 +573,14 @@ function updateTeamTactics(state: MatchState, ts: TeamRuntimeState, forceImmedia
     }
   }
 
-  // 4) Sequential Joint Cover -> Press -> Mark assignment (SPEC P0-11)
+  // 4) Sequential Joint Primary-Presser -> Cover -> Secondary-Press -> Mark assignment
+  // Guarantee: when opponent controls the ball, ALWAYS assign the single lowest-ETA outfielder
+  // to the ball FIRST as isPrimaryPresser (preventing corner/byline uncontested standoffs even in PARK_THE_BUS!).
   const kCoverEff = Math.min(eff.kCover, Math.max(0, outfield.length - 1));
   const kPressEff = Math.min(eff.kPress, Math.max(1, outfield.length - kCoverEff));
   ts.kCoverEff = kCoverEff;
   ts.kPressEff = kPressEff;
 
-  // Step 4a: Select K_cover deepest outfielders in team-local X (lowest X = closest to own goal)
   const sortedByDepth = [...outfield].sort((a, b) => {
     const [ax] = toTeamLocal(team, a.x, a.y);
     const [bx] = toTeamLocal(team, b.x, b.y);
@@ -588,37 +589,47 @@ function updateTeamTactics(state: MatchState, ts: TeamRuntimeState, forceImmedia
   });
 
   const coverSet = new Set<number>();
-  if (!isBreakawayEmergency) {
-    for (let i = 0; i < kCoverEff && i < sortedByDepth.length; i++) {
-      sortedByDepth[i].isCoverOwner = true;
-      coverSet.add(sortedByDepth[i].slotIndex);
-    }
-  } else {
-    // Breakaway exception: release ONLY the single lowest-ETA interceptor from cover!
-    let bestInterceptor: PlayerRuntime | null = null;
+  let primaryPresser: PlayerRuntime | null = null;
+
+  if (desiredPhase === 'DEFEND' && outfield.length > 0) {
+    // Pick the single lowest-ETA outfielder to the ball carrier (or ball) FIRST!
+    const carrier = state.possession.ownerId
+      ? state.players.find((pl) => pl.player.id === state.possession.ownerId)
+      : null;
+    const pressTargetX = carrier ? carrier.x : state.ball.x;
+    const pressTargetY = carrier ? carrier.y : state.ball.y;
+
     let bestEta = 1e9;
     for (let i = 0; i < outfield.length; i++) {
       const p = outfield[i];
-      const eta = estimatePlayerETA(p, state.ball.x, state.ball.y, state.config.stamina.enabled, state.tick);
-      if (eta < bestEta) {
+      const eta = estimatePlayerETA(p, pressTargetX, pressTargetY, state.config.stamina.enabled, state.tick);
+      if (
+        eta < bestEta - 1e-6 ||
+        (Math.abs(eta - bestEta) <= 1e-6 && (!primaryPresser || p.slotIndex < primaryPresser.slotIndex))
+      ) {
         bestEta = eta;
-        bestInterceptor = p;
+        primaryPresser = p;
       }
     }
-    if (bestInterceptor) {
-      bestInterceptor.pressAllowed = true;
-      bestInterceptor.isPrimaryPresser = true;
-    }
-    for (let i = 0; i < sortedByDepth.length && coverSet.size < kCoverEff; i++) {
-      if (bestInterceptor && sortedByDepth[i].slotIndex === bestInterceptor.slotIndex) continue;
-      sortedByDepth[i].isCoverOwner = true;
-      coverSet.add(sortedByDepth[i].slotIndex);
+    if (primaryPresser) {
+      primaryPresser.pressAllowed = true;
+      primaryPresser.isPrimaryPresser = true;
     }
   }
 
-  // Step 4b: Select up to K_press_eff pressers from non-cover pool
-  if (!isBreakawayEmergency) {
-    const pressPool = outfield.filter((p) => !coverSet.has(p.slotIndex));
+  // Step 4a: Select up to K_cover deepest outfielders from the remaining pool
+  for (let i = 0; i < sortedByDepth.length && coverSet.size < kCoverEff; i++) {
+    if (primaryPresser && sortedByDepth[i].slotIndex === primaryPresser.slotIndex) continue;
+    sortedByDepth[i].isCoverOwner = true;
+    coverSet.add(sortedByDepth[i].slotIndex);
+  }
+
+  // Step 4b: Assign any remaining secondary pressers (up to kPressEff total) from non-cover pool
+  const extraPressNeeded = Math.max(0, kPressEff - (primaryPresser ? 1 : 0));
+  if (extraPressNeeded > 0 && !isBreakawayEmergency) {
+    const pressPool = outfield.filter(
+      (p) => !coverSet.has(p.slotIndex) && (!primaryPresser || p.slotIndex !== primaryPresser.slotIndex)
+    );
     pressPool.sort((a, b) => {
       const aggrA = a.player.position === 'OUTFIELD' ? a.player.style.aggression : 0;
       const aggrB = b.player.position === 'OUTFIELD' ? b.player.style.aggression : 0;
@@ -627,9 +638,9 @@ function updateTeamTactics(state: MatchState, ts: TeamRuntimeState, forceImmedia
       if (Math.abs(scA - scB) > 1e-4) return scA - scB;
       return a.slotIndex - b.slotIndex;
     });
-    for (let i = 0; i < kPressEff && i < pressPool.length; i++) {
+    for (let i = 0; i < extraPressNeeded && i < pressPool.length; i++) {
       pressPool[i].pressAllowed = true;
-      if (i === 0) pressPool[i].isPrimaryPresser = true;
+      if (!primaryPresser && i === 0) pressPool[i].isPrimaryPresser = true;
     }
   }
 

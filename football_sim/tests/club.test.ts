@@ -12,6 +12,7 @@ import {
   runTrialScrimmage,
   sellRosterPlayer,
   serializeSeasonState,
+  setDefaultFormation,
   setDefaultMentality,
   settleWeekAndAdvance,
   shouldPromptClubRename,
@@ -36,18 +37,22 @@ import {
   createStarterClub,
   generateEntropySeed,
   generatePlayer,
+  getDefaultSkillsForPlayer,
   getPlayerStatSum,
   getPlayerStatValues,
+  getSkillLevel,
   validatePlayerAsymmetry,
 } from '../club/generator';
 import {
   MIN_FITNESS_FLOOR,
   VENUE_FITNESS_COST,
   ZONE_CAPS,
+  applyTacticsRecommendedTraining,
   assignStartersToTeamZone,
   countAssistedGoalsBetween,
   getPairChemistryLevel,
   getPlayersInTrainingZone,
+  getTacticsTrainingRecommendation,
   movePlayerToTrainingZone,
   previewTrainingSession,
   reconcileTrainingPlanForNextWeek,
@@ -886,5 +891,88 @@ describe('M3+ — Persistent Spatial Drag-and-Drop DailyTrainingPlan', () => {
     const afterM3 = settleWeekAndAdvance(afterM2, { userGF: 0, userGA: 1 }).state;
     expect(afterM3.matchesCompleted).toBe(3);
     expect(shouldPromptClubRename(afterM3)).toBe(false);
+  });
+
+  test('Trainable skills (dribbleBeat / wallPass), legacy backfill & Tactics->Training linkage', () => {
+    const cfg: TrainingConfig = { weeklySlots: 2, fitnessCostEnabled: true };
+    let state = createStarterClub(2026);
+
+    // Every generated player carries realistic skills within [0.15, 0.60]
+    for (const p of state.roster) {
+      expect(typeof p.skills?.dribbleBeat).toBe('number');
+      expect(typeof p.skills?.wallPass).toBe('number');
+      if (p.position === 'GK') {
+        expect(p.skills!.dribbleBeat).toBe(0.15);
+        expect(p.skills!.wallPass).toBe(0.20);
+      } else {
+        expect(p.skills!.dribbleBeat).toBeGreaterThanOrEqual(0.20);
+        expect(p.skills!.dribbleBeat).toBeLessThanOrEqual(0.60);
+        expect(p.skills!.wallPass).toBeGreaterThanOrEqual(0.20);
+        expect(p.skills!.wallPass).toBeLessThanOrEqual(0.60);
+      }
+      expect(getSkillLevel(p.skills!.dribbleBeat)).toBeGreaterThanOrEqual(1);
+      expect(getSkillLevel(p.skills!.dribbleBeat)).toBeLessThanOrEqual(5);
+    }
+
+    // Legacy save lacking skills is safely backfilled on deserialize
+    const rawNoSkills = JSON.parse(serializeSeasonState(state));
+    for (const p of rawNoSkills.roster) delete p.skills;
+    const migrated = deserializeSeasonState(JSON.stringify(rawNoSkills));
+    for (const p of migrated.roster) {
+      const def = getDefaultSkillsForPlayer(p);
+      expect(p.skills).toEqual(def);
+    }
+
+    // Tactics -> Training recommendation differs distinctly per mentality
+    const recAtk = getTacticsTrainingRecommendation('2-1-1', 'ALL_OUT_ATTACK');
+    const recDef = getTacticsTrainingRecommendation('3-1', 'PARK_THE_BUS');
+    const recBal = getTacticsTrainingRecommendation('1-2-1', 'BALANCED');
+    expect(recAtk.preferredSoloMode).toBe('skill');
+    expect(recAtk.preferredSkill).toBe('dribbleBeat');
+    expect(recDef.recommendedZones.includes('team')).toBe(true);
+    expect(recDef.preferredSoloMode).toBe('stat');
+    expect(recBal.recommendedZones.includes('pair')).toBe(true);
+
+    // setDefaultFormation syncs activeTactics.formation AND trainingPlan.teamFormation
+    state = setDefaultFormation(state, '2-1-1');
+    expect(state.activeTactics.formation).toBe('2-1-1');
+    expect(state.trainingPlan.teamFormation).toBe('2-1-1');
+
+    // ALL_OUT_ATTACK smart-picks skill: dribbleBeat when assigning an outfielder to 'solo'
+    state = setDefaultMentality(state, 'ALL_OUT_ATTACK');
+    state = movePlayerToTrainingZone(state, 'ms_mf_10', 'solo', cfg).state;
+    expect(state.trainingPlan.soloFocus['ms_mf_10']?.mode).toBe('skill');
+    expect(state.trainingPlan.soloFocus['ms_mf_10']?.skillKey).toBe('dribbleBeat');
+
+    // applyTacticsRecommendedTraining updates soloFocus for players already in 'solo'
+    state = applyTacticsRecommendedTraining(state, cfg);
+    expect(state.trainingPlan.soloFocus['ms_cm_08']?.mode).toBe('skill');
+    expect(state.trainingPlan.soloFocus['ms_cm_08']?.skillKey).toBe('dribbleBeat');
+
+    // Executing solo_drill mode='skill' increases skills.dribbleBeat, and pair_chemistry boosts skills.wallPass!
+    const beatBefore = state.roster.find((p) => p.id === 'ms_cm_08')!.skills!.dribbleBeat;
+    const lwWpBefore = state.roster.find((p) => p.id === 'ms_lw_07')!.skills!.wallPass;
+    const stWpBefore = state.roster.find((p) => p.id === 'ms_st_09')!.skills!.wallPass;
+
+    const daily = runDailyTrainingPlan(state, cfg);
+    expect(daily.ok).toBe(true);
+    const beatAfter = daily.state.roster.find((p) => p.id === 'ms_cm_08')!.skills!.dribbleBeat;
+    const lwWpAfter = daily.state.roster.find((p) => p.id === 'ms_lw_07')!.skills!.wallPass;
+    const stWpAfter = daily.state.roster.find((p) => p.id === 'ms_st_09')!.skills!.wallPass;
+    expect(beatAfter).toBeGreaterThan(beatBefore);
+    expect(lwWpAfter).toBeGreaterThan(lwWpBefore);
+    expect(stWpAfter).toBeGreaterThan(stWpBefore);
+
+    const soloItem = daily.report.items.find((it) => it.zone === 'solo' && it.playerIds.includes('ms_cm_08'));
+    expect(soloItem?.detail?.skillDelta?.key).toBe('dribbleBeat');
+    const pairItem = daily.report.items.find((it) => it.zone === 'pair');
+    expect(pairItem?.detail?.wallPassDeltas?.length).toBe(2);
+
+    // Direct runTrainingSession solo_drill mode='skill' also works & blocks GK
+    const gkSkill = runTrainingSession(state, { venue: 'solo_drill', playerId: 'ms_gk_01', mode: 'skill', skillKey: 'dribbleBeat' }, cfg);
+    expect(gkSkill.ok).toBe(false);
+    const directSkill = runTrainingSession(state, { venue: 'solo_drill', playerId: 'ms_fw_11', mode: 'skill', skillKey: 'wallPass' }, cfg);
+    expect(directSkill.ok).toBe(true);
+    expect(directSkill.summary?.soloSkillDelta?.key).toBe('wallPass');
   });
 });

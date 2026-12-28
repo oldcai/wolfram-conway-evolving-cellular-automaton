@@ -84,13 +84,26 @@ export const TIER_CONFIG: Record<1 | 2 | 3 | 4, TierSpec> = {
   4: { label: '巨星', budget: 410, flawCeiling: 48, minPeak: 85, valueMin: 2500, valueMax: 4200 },
 };
 
+export type PlayerSkillKey = 'dribbleBeat' | 'wallPass';
+
+export interface PlayerSkills {
+  dribbleBeat: number; // 0..1 (1v1 变向过人)
+  wallPass: number;    // 0..1 (双人撞墙二过一)
+}
+
+export function getSkillLevel(value: number): 1 | 2 | 3 | 4 | 5 {
+  const c = clamp(value, 0, 1);
+  return Math.min(5, Math.max(1, Math.floor(c * 5) + 1)) as 1 | 2 | 3 | 4 | 5;
+}
+
 export type TrainingZoneId = 'rest' | 'solo' | 'pair' | 'team';
 
 export interface SoloPlayerFocus {
-  mode: 'stat' | 'style';
+  mode: 'stat' | 'style' | 'skill';
   targetStat?: string;
   styleAxis?: keyof PlaystyleZ;
   styleDirection?: 1 | -1;
+  skillKey?: PlayerSkillKey;
 }
 
 export interface DailyTrainingPlan {
@@ -113,9 +126,23 @@ export interface DailyTrainingZoneItem {
   detail?: {
     statDeltas?: Record<string, number>;
     styleDelta?: { axis: keyof PlaystyleZ; from: number; to: number };
+    skillDelta?: {
+      key: PlayerSkillKey;
+      from: number;
+      to: number;
+      levelAfter: 1 | 2 | 3 | 4 | 5;
+      eventsTriggered?: number;
+    };
     objectiveAchieved?: boolean;
     pairKey?: string;
     assistedGoals?: number;
+    wallPassesCompleted?: number;
+    wallPassDeltas?: Array<{
+      playerId: PlayerId;
+      from: number;
+      to: number;
+      levelAfter: 1 | 2 | 3 | 4 | 5;
+    }>;
     chemistryBefore?: number;
     chemistryAfter?: number;
     chemistryDelta?: number;
@@ -212,6 +239,7 @@ interface OutfieldArchetype {
   peaks: ReadonlyArray<keyof OutfieldStats>;
   flaws: ReadonlyArray<keyof OutfieldStats>;
   styleBase: PlaystyleZ;
+  skillsBase: PlayerSkills;
 }
 
 const OUTFIELD_ARCHETYPES: readonly OutfieldArchetype[] = [
@@ -221,6 +249,7 @@ const OUTFIELD_ARCHETYPES: readonly OutfieldArchetype[] = [
     peaks: ['pace', 'agility'],
     flaws: ['power', 'stamina'],
     styleBase: { verticality: 0.45, teamwork: 0.15, aggression: 0.10, forwardRuns: 0.60 },
+    skillsBase: { dribbleBeat: 0.52, wallPass: 0.36 },
   },
   {
     tag: '独狼射手',
@@ -228,6 +257,7 @@ const OUTFIELD_ARCHETYPES: readonly OutfieldArchetype[] = [
     peaks: ['accuracy', 'power'],
     flaws: ['stamina', 'agility'],
     styleBase: { verticality: 0.30, teamwork: -0.65, aggression: -0.10, forwardRuns: 0.72 },
+    skillsBase: { dribbleBeat: 0.44, wallPass: 0.24 },
   },
   {
     tag: '节拍中场',
@@ -235,6 +265,7 @@ const OUTFIELD_ARCHETYPES: readonly OutfieldArchetype[] = [
     peaks: ['control', 'accuracy'],
     flaws: ['power', 'pace'],
     styleBase: { verticality: 0.25, teamwork: 0.70, aggression: 0.05, forwardRuns: -0.25 },
+    skillsBase: { dribbleBeat: 0.36, wallPass: 0.54 },
   },
   {
     tag: '重型中卫',
@@ -242,6 +273,7 @@ const OUTFIELD_ARCHETYPES: readonly OutfieldArchetype[] = [
     peaks: ['power', 'stamina'],
     flaws: ['accuracy', 'agility'],
     styleBase: { verticality: 0.20, teamwork: 0.35, aggression: 0.62, forwardRuns: -0.68 },
+    skillsBase: { dribbleBeat: 0.24, wallPass: 0.32 },
   },
   {
     tag: '永动机',
@@ -249,6 +281,7 @@ const OUTFIELD_ARCHETYPES: readonly OutfieldArchetype[] = [
     peaks: ['stamina', 'pace'],
     flaws: ['accuracy', 'power'],
     styleBase: { verticality: 0.10, teamwork: 0.45, aggression: 0.72, forwardRuns: 0.30 },
+    skillsBase: { dribbleBeat: 0.34, wallPass: 0.42 },
   },
   {
     tag: '抢点射手',
@@ -256,6 +289,7 @@ const OUTFIELD_ARCHETYPES: readonly OutfieldArchetype[] = [
     peaks: ['accuracy', 'pace'],
     flaws: ['stamina', 'control'],
     styleBase: { verticality: 0.15, teamwork: -0.40, aggression: 0.15, forwardRuns: 0.82 },
+    skillsBase: { dribbleBeat: 0.38, wallPass: 0.46 },
   },
   {
     tag: '魔术盘带',
@@ -263,6 +297,7 @@ const OUTFIELD_ARCHETYPES: readonly OutfieldArchetype[] = [
     peaks: ['control', 'agility'],
     flaws: ['power', 'stamina'],
     styleBase: { verticality: -0.20, teamwork: -0.35, aggression: -0.25, forwardRuns: 0.35 },
+    skillsBase: { dribbleBeat: 0.56, wallPass: 0.38 },
   },
   {
     tag: '铁血拦截',
@@ -270,8 +305,20 @@ const OUTFIELD_ARCHETYPES: readonly OutfieldArchetype[] = [
     peaks: ['power', 'agility'],
     flaws: ['accuracy', 'control'],
     styleBase: { verticality: -0.15, teamwork: 0.40, aggression: 0.78, forwardRuns: -0.50 },
+    skillsBase: { dribbleBeat: 0.26, wallPass: 0.34 },
   },
 ];
+
+export function getDefaultSkillsForPlayer(
+  player: Pick<Player, 'position' | 'archetypeTag'>
+): PlayerSkills {
+  if (player.position === 'GK') {
+    return { dribbleBeat: 0.15, wallPass: 0.20 };
+  }
+  const arch = OUTFIELD_ARCHETYPES.find((a) => a.tag === player.archetypeTag);
+  if (arch) return { ...arch.skillsBase };
+  return { dribbleBeat: 0.35, wallPass: 0.35 };
+}
 
 interface GkArchetype {
   tag: string;
@@ -686,6 +733,7 @@ export function generatePlayer(rng: ClubRng, opts: GeneratePlayerOptions): Playe
       initialBudget: spec.budget,
       archetypeTag: arch.tag,
       brainSpecies: species,
+      skills: { dribbleBeat: 0.15, wallPass: 0.20 },
       careerGrowthUsed: 0,
       careerDecline: 0,
       preMatchFitness: 1.0,
@@ -712,6 +760,11 @@ export function generatePlayer(rng: ClubRng, opts: GeneratePlayerOptions): Playe
     ...opts.styleOverride,
   };
 
+  const skills: PlayerSkills = {
+    dribbleBeat: +clamp(arch.skillsBase.dribbleBeat + rng.float(-0.04, 0.04), 0.20, 0.60).toFixed(3),
+    wallPass: +clamp(arch.skillsBase.wallPass + rng.float(-0.04, 0.04), 0.20, 0.60).toFixed(3),
+  };
+
   return {
     id: opts.id,
     name,
@@ -721,6 +774,7 @@ export function generatePlayer(rng: ClubRng, opts: GeneratePlayerOptions): Playe
     initialBudget: spec.budget,
     archetypeTag: arch.tag,
     brainSpecies: species,
+    skills,
     careerGrowthUsed: 0,
     careerDecline: 0,
     preMatchFitness: 1.0,

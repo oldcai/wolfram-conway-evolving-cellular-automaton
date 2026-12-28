@@ -12,6 +12,7 @@ export const enum RandomEventType {
   ANCHOR_DRIFT = 6,
   RESTART_NOISE = 7,
   TIE_BREAK = 8,
+  DRIBBLE_BEAT = 9,
 }
 
 export interface RandomKey {

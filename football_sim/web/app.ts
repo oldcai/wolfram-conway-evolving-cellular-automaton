@@ -26,6 +26,7 @@ import {
   runTrialScrimmage,
   sellRosterPlayer,
   serializeSeasonState,
+  setDefaultFormation,
   setDefaultMentality,
   settleWeekAndAdvance,
   shouldPromptClubRename,
@@ -43,22 +44,27 @@ import {
   generatePlayer,
   generateUniqueClubName,
   getAvailableGrowthHeadroom,
+  getDefaultSkillsForPlayer,
   getPlayerOverall,
   getPlayerStatSum,
+  getSkillLevel,
   GK_STAT_KEYS,
   OUTFIELD_STAT_KEYS,
   PHASE1_SPECIES,
   STARTER_SHIRT_NUMBERS,
   USER_CLUB_ID,
   type ClubSeasonState,
+  type PlayerSkillKey,
   type SoloPlayerFocus,
   type TrainingZoneId,
 } from '../club/generator';
 import {
+  applyTacticsRecommendedTraining,
   assignStartersToTeamZone,
   DEFAULT_TRAINING_CONFIG,
   getPairChemistryLevel,
   getPlayersInTrainingZone,
+  getTacticsTrainingRecommendation,
   movePlayerToTrainingZone,
   previewTrainingSession,
   runDailyTrainingPlan,
@@ -245,6 +251,7 @@ interface LiveMatchSession {
   settled: boolean;
   ballTrail: Array<{ x: number; y: number }>;
   goalFlash: GoalFlashState | null;
+  recentSkillCallout: { text: string; x: number; y: number; expiresAtTick: number } | null;
   lastEventCount: number;
 }
 
@@ -703,6 +710,24 @@ class FootballManagerApp {
       this.handleConfirmTrainingAndKickoff();
     });
 
+    // Training Tactics Recommendation one-click apply button
+    document.getElementById('btn-apply-tactics-rec')?.addEventListener('click', () => {
+      this.season = applyTacticsRecommendedTraining(this.season, this.getTrainingConfig());
+      this.saveSeason();
+      this.renderHeader();
+      this.renderTrainingView();
+      const rec = getTacticsTrainingRecommendation(
+        this.season.activeTactics.formation,
+        this.season.defaultMentality ?? 'BALANCED',
+      );
+      this.showToast(`已按当前战术同步合练阵型与专项科目：${rec.headline}`);
+    });
+
+    // Squad & Tactics Primary Kickoff CTA (runs daily training automatically if needed)
+    document.getElementById('btn-squad-kickoff')?.addEventListener('click', () => {
+      this.handleConfirmTrainingAndKickoff();
+    });
+
     // Match header controls
     document.getElementById('btn-match-back')?.addEventListener('click', () => {
       if (this.matchSession && this.matchSession.mode === 'exhibition') {
@@ -1116,7 +1141,24 @@ class FootballManagerApp {
     for (const [k, zh] of Object.entries(STYLE_LABELS)) {
       out = out.replace(new RegExp(`\\b${k}\\b`, 'g'), zh);
     }
+    out = out.replace(/\bdribbleBeat\b/g, '变向过人').replace(/\bwallPass\b/g, '撞墙二过一');
     return out;
+  }
+
+  private getPlayerSkills(p: Player): { dribbleBeat: number; wallPass: number } {
+    return p.skills ?? getDefaultSkillsForPlayer(p);
+  }
+
+  private renderSkillPillsHtml(p: Player): string {
+    const sk = this.getPlayerSkills(p);
+    const dbLv = getSkillLevel(sk.dribbleBeat);
+    const wpLv = getSkillLevel(sk.wallPass);
+    return `
+      <div class="skill-pills-row">
+        <span class="skill-level-pill num">过人 <strong>Lv.${dbLv}</strong></span>
+        <span class="skill-level-pill num">二过一 <strong>Lv.${wpLv}</strong></span>
+      </div>
+    `;
   }
 
   private handleConfirmTrainingAndKickoff(): void {
@@ -1217,11 +1259,22 @@ class FootballManagerApp {
     const focus: SoloPlayerFocus = this.season.trainingPlan.soloFocus[p.id] ?? { mode: 'stat' };
     const statKeys = p.position === 'GK' ? (GK_STAT_KEYS as readonly string[]) : (OUTFIELD_STAT_KEYS as readonly string[]);
     const defaultKey = statKeys.find((k) => getAvailableGrowthHeadroom(p, k) > 0) ?? statKeys[0];
+    const skills = this.getPlayerSkills(p);
 
     const currentValue =
-      focus.mode === 'style' && p.position === 'OUTFIELD' && focus.styleAxis && focus.styleDirection
-        ? `style:${focus.styleAxis}:${focus.styleDirection}`
-        : `stat:${focus.targetStat && statKeys.includes(focus.targetStat) ? focus.targetStat : defaultKey}`;
+      focus.mode === 'skill' && p.position === 'OUTFIELD'
+        ? `skill:${focus.skillKey ?? 'dribbleBeat'}`
+        : focus.mode === 'style' && p.position === 'OUTFIELD' && focus.styleAxis && focus.styleDirection
+          ? `style:${focus.styleAxis}:${focus.styleDirection}`
+          : `stat:${focus.targetStat && statKeys.includes(focus.targetStat) ? focus.targetStat : defaultKey}`;
+
+    const skillOptions =
+      p.position === 'OUTFIELD'
+        ? `<optgroup label="专项技巧突破">
+            <option value="skill:dribbleBeat" ${currentValue === 'skill:dribbleBeat' ? 'selected' : ''}>技巧 · 1v1 变向过人 (Lv.${getSkillLevel(skills.dribbleBeat)})</option>
+            <option value="skill:wallPass" ${currentValue === 'skill:wallPass' ? 'selected' : ''}>技巧 · 撞墙二过一 (Lv.${getSkillLevel(skills.wallPass)})</option>
+          </optgroup>`
+        : '';
 
     const statOptions = statKeys
       .map((k) => {
@@ -1243,6 +1296,7 @@ class FootballManagerApp {
     return `
       <div class="solo-focus-row">
         <select class="solo-focus-select" data-solo-focus-player="${p.id}" aria-label="${p.name}个人专项方向">
+          ${skillOptions}
           <optgroup label="专项属性成长">${statOptions}</optgroup>
           ${styleOptions}
         </select>
@@ -1297,7 +1351,10 @@ class FootballManagerApp {
         const pid = sel.dataset.soloFocusPlayer!;
         const val = sel.value;
         let nextFocus: SoloPlayerFocus;
-        if (val.startsWith('style:')) {
+        if (val.startsWith('skill:')) {
+          const skillKey = (val.replace('skill:', '') === 'wallPass' ? 'wallPass' : 'dribbleBeat') as PlayerSkillKey;
+          nextFocus = { mode: 'skill', skillKey };
+        } else if (val.startsWith('style:')) {
           const [, axis, dirStr] = val.split(':');
           nextFocus = {
             mode: 'style',
@@ -1330,6 +1387,26 @@ class FootballManagerApp {
     const soloPlayers = getPlayersInTrainingZone(this.season, 'solo');
     const teamPlayers = getPlayersInTrainingZone(this.season, 'team');
 
+    // 0. Tactics → Training Linkage Recommendation Strip & Subtle Station Highlights
+    const curForm = this.season.activeTactics.formation;
+    const curMent = this.season.defaultMentality ?? 'BALANCED';
+    const rec = getTacticsTrainingRecommendation(curForm, curMent);
+    const recBar = document.getElementById('tactics-rec-bar');
+    const recBadge = document.getElementById('tactics-rec-badge');
+    const recText = document.getElementById('tactics-rec-text');
+    if (recBar) recBar.title = rec.reason;
+    if (recBadge) recBadge.textContent = `${curForm} · ${MENTALITY_CONFIG[curMent].labelZh}`;
+    if (recText) recText.textContent = `战术推荐：${rec.headline}`;
+
+    const recSet = new Set<TrainingZoneId>(rec.recommendedZones);
+    for (const z of ['pair', 'solo', 'team'] as const) {
+      const zoneEl = document.getElementById(`zone-${z}`);
+      const tagEl = document.getElementById(`rec-tag-${z}`);
+      const isRec = recSet.has(z);
+      zoneEl?.classList.toggle('is-recommended-zone', isRec);
+      if (tagEl) tagEl.hidden = !isRec;
+    }
+
     // 1. Left Column: Rest & Recovery Drop-Zone
     const restSub = document.getElementById('rest-zone-sub');
     if (restSub) {
@@ -1361,6 +1438,7 @@ class FootballManagerApp {
     if (pairNudgeChk) pairNudgeChk.checked = plan.pairNudgeTeamwork;
 
     const chemBadge = document.getElementById('pair-chem-badge');
+    const wpBadge = document.getElementById('pair-wallpass-badge');
     if (chemBadge) {
       if (pA && pB) {
         const chem = getPairChem(this.season.pairChemistry, pA.id, pB.id);
@@ -1368,6 +1446,15 @@ class FootballManagerApp {
         chemBadge.textContent = `默契 Lv.${lv} · ${Math.round(chem * 100)}%`;
       } else {
         chemBadge.textContent = '待配对 2 名外场';
+      }
+    }
+    if (wpBadge) {
+      if (pA && pB) {
+        const avgWp = (this.getPlayerSkills(pA).wallPass + this.getPlayerSkills(pB).wallPass) / 2;
+        wpBadge.hidden = false;
+        wpBadge.textContent = `二过一 Lv.${getSkillLevel(avgWp)}`;
+      } else {
+        wpBadge.hidden = true;
       }
     }
 
@@ -1483,17 +1570,17 @@ class FootballManagerApp {
         ? pairPlayers.find((p) => p.id !== primary.id) ?? null
         : null;
 
-    // Top player header
+    // Top player header with compact 过人 / 二过一 skill pills
     const headEl = document.getElementById('inspector-player-head');
     if (headEl) {
       const role = this.getPlayerRole(primary);
       headEl.innerHTML = `
-        <div style="display:flex;align-items:center;gap:7px;min-width:0">
+        <div style="display:flex;align-items:center;gap:6px;min-width:0">
           <span class="pos-badge ${this.getPosBadgeClass(role)}">${role}</span>
-          <strong style="font-size:14.5px;white-space:nowrap">${primary.name}</strong>
+          <strong style="font-size:14px;white-space:nowrap">${primary.name}</strong>
           ${renderSchoolBadgeHtml(primary.brainSpecies)}
         </div>
-        <span class="section-meta" style="white-space:nowrap">${ZONE_LABELS[primaryZone]}</span>
+        ${this.renderSkillPillsHtml(primary)}
       `;
     }
 
@@ -1512,7 +1599,7 @@ class FootballManagerApp {
         const statKeys =
           primary.position === 'GK' ? (GK_STAT_KEYS as readonly string[]) : (OUTFIELD_STAT_KEYS as readonly string[]);
         const targetKey =
-          focus?.mode !== 'style'
+          focus?.mode !== 'style' && focus?.mode !== 'skill'
             ? (focus?.targetStat ?? statKeys.find((k) => getAvailableGrowthHeadroom(primary, k) > 0))
             : undefined;
         if (targetKey) {
@@ -1938,6 +2025,7 @@ class FootballManagerApp {
       settled: false,
       ballTrail: [],
       goalFlash: null,
+      recentSkillCallout: null,
       lastEventCount: 0,
     };
 
@@ -2103,6 +2191,28 @@ class FootballManagerApp {
           };
         } else if (ev.type === 'SAVE') {
           this.sound.play('gk_save');
+        } else if (ev.type === 'DRIBBLE_BEAT') {
+          this.sound.play('ball_kick', { volumeScale: 0.72 });
+          const actorRt = sess.state.players.find((p) => p.player.id === ev.actorId);
+          if (actorRt) {
+            sess.recentSkillCallout = {
+              text: `${actorRt.player.name} · 变向过人！`,
+              x: actorRt.x,
+              y: actorRt.y - 2.3,
+              expiresAtTick: sess.state.tick + 78,
+            };
+          }
+        } else if (ev.type === 'WALL_PASS') {
+          this.sound.play('ball_kick', { volumeScale: 0.85 });
+          const actorRt = sess.state.players.find((p) => p.player.id === ev.actorId);
+          if (actorRt) {
+            sess.recentSkillCallout = {
+              text: `${actorRt.player.name} · 撞墙二过一！`,
+              x: actorRt.x,
+              y: actorRt.y - 2.3,
+              expiresAtTick: sess.state.tick + 84,
+            };
+          }
         } else if (ev.type === 'SHOT') {
           this.sound.play('ball_kick', { volumeScale: 1.0 });
         } else if (ev.type === 'PASS') {
@@ -2457,8 +2567,18 @@ class FootballManagerApp {
 
     const nameOf = (pid?: PlayerId) => st.players.find((p) => p.player.id === pid)?.player.name ?? '球员';
     const interesting = st.events
-      .filter((e) => e.type === 'GOAL' || e.type === 'SAVE' || e.type === 'SHOUT' || e.type === 'TACTIC' || e.type === 'SUB' || e.type === 'HALFTIME')
-      .slice(-14)
+      .filter(
+        (e) =>
+          e.type === 'GOAL' ||
+          e.type === 'SAVE' ||
+          e.type === 'DRIBBLE_BEAT' ||
+          e.type === 'WALL_PASS' ||
+          e.type === 'SHOUT' ||
+          e.type === 'TACTIC' ||
+          e.type === 'SUB' ||
+          e.type === 'HALFTIME',
+      )
+      .slice(-16)
       .reverse();
 
     if (interesting.length === 0) {
@@ -2494,6 +2614,30 @@ class FootballManagerApp {
         `);
         if (ev.team === 'HOME') runningH = Math.max(0, runningH - 1);
         else runningA = Math.max(0, runningA - 1);
+      } else if (ev.type === 'DRIBBLE_BEAT') {
+        const actor = nameOf(ev.actorId);
+        const victim = ev.targetId ? nameOf(ev.targetId) : null;
+        rows.push(`
+          <div class="timeline-item timeline-item--skill">
+            <span class="timeline-min num">${min}'</span>
+            <div class="timeline-body">
+              <span class="timeline-headline"><svg width="12" height="12" style="color:#EAB348"><use href="#icon-star"></use></svg>${actor} · 1v1 变向过人</span>
+              <span class="timeline-sub">${victim ? `加速晃开 ${victim} 撕开防线` : '节奏变化突破防线'}</span>
+            </div>
+          </div>
+        `);
+      } else if (ev.type === 'WALL_PASS') {
+        const passer = nameOf(ev.actorId);
+        const partner = ev.targetId ? nameOf(ev.targetId) : null;
+        rows.push(`
+          <div class="timeline-item timeline-item--skill">
+            <span class="timeline-min num">${min}'</span>
+            <div class="timeline-body">
+              <span class="timeline-headline"><svg width="12" height="12" style="color:#34D37E"><use href="#icon-star"></use></svg>${partner ? `${passer} × ${partner}` : passer} · 撞墙二过一</span>
+              <span class="timeline-sub">一脚斜传穿透防线直插空当</span>
+            </div>
+          </div>
+        `);
       } else if (ev.type === 'SAVE') {
         rows.push(`
           <div class="timeline-item">
@@ -2741,9 +2885,21 @@ class FootballManagerApp {
       brainSpecies: rt.player.brainSpecies,
     }));
 
-    // Build tactical overlay vectors from active commitments & pending passes (shown in 'tactical'/'replay')
+    // Build tactical overlay vectors from active commitments & pending passes
     const overlays: TacticalOverlayVector[] = [];
     let skillCallout: { text: string; x: number; y: number } | null = null;
+
+    if (sess.recentSkillCallout) {
+      if (st.tick <= sess.recentSkillCallout.expiresAtTick) {
+        skillCallout = {
+          text: sess.recentSkillCallout.text,
+          x: sess.recentSkillCallout.x,
+          y: sess.recentSkillCallout.y,
+        };
+      } else {
+        sess.recentSkillCallout = null;
+      }
+    }
 
     if (sess.displayMode !== 'live') {
       for (const rt of st.players) {
@@ -2754,11 +2910,13 @@ class FootballManagerApp {
             from: { x: st.ball.x, y: st.ball.y },
             to: { x: act.targetX, y: act.targetY },
           });
-          skillCallout = {
-            text: '高速斜塞 · 触发',
-            x: (st.ball.x + act.targetX) / 2,
-            y: (st.ball.y + act.targetY) / 2 - 2.0,
-          };
+          if (!skillCallout) {
+            skillCallout = {
+              text: '高速斜塞 · 触发',
+              x: (st.ball.x + act.targetX) / 2,
+              y: (st.ball.y + act.targetY) / 2 - 2.0,
+            };
+          }
         } else if (rt.commitment && rt.commitment.action.type === 'RunIntoSpace' && rt.team === sess.userSide) {
           overlays.push({
             kind: 'run',
@@ -2787,9 +2945,180 @@ class FootballManagerApp {
   // TAB 3: SQUAD & TACTICS (SWAP STARTERS, FORMATION MASTERY, SPECIES SWITCHER)
   // --------------------------------------------------------------------------
 
+  private renderSquadTacticalPitchSvg(
+    starters: readonly Player[],
+    formation: FormationId,
+    mentality: MentalityId,
+  ): string {
+    const W = 680;
+    const H = 340;
+    const padX = 28;
+    const padY = 20;
+    const fw = W - padX * 2;
+    const fh = H - padY * 2;
+    const tpl = FORMATION_TEMPLATES[formation];
+    const mSpec = MENTALITY_CONFIG[mentality];
+    const lineupMap = this.season.activeTactics.lineup as Record<string, PlayerId>;
+
+    const xScale = mentality === 'PARK_THE_BUS' ? 0.86 : mentality === 'ALL_OUT_ATTACK' ? 1.05 : 1.0;
+    const mapX = (wx: number) => padX + ((Math.max(-18.5, Math.min(18.0, wx)) + 20) / 40) * fw;
+    const mapY = (wy: number) => padY + ((Math.max(-10.2, Math.min(10.2, wy)) + 12) / 24) * fh;
+
+    interface PitchNode {
+      player: Player;
+      role: string;
+      sx: number;
+      sy: number;
+      num: number;
+    }
+
+    const nodes: PitchNode[] = [];
+    const gk = starters.find((p) => p.position === 'GK') ?? starters[0];
+    if (gk) {
+      const gkX = mentality === 'ALL_OUT_ATTACK' ? -15.8 : mentality === 'PARK_THE_BUS' ? -17.6 : -16.8;
+      nodes.push({
+        player: gk,
+        role: 'GK',
+        sx: mapX(gkX),
+        sy: mapY(0),
+        num: this.getShirtNumber(gk, 1),
+      });
+    }
+
+    const usedIds = new Set<PlayerId>(gk ? [gk.id] : []);
+    const remainingOutfield = starters.filter((p) => p.position === 'OUTFIELD');
+    let fallbackIdx = 0;
+
+    for (let i = 0; i < tpl.outfieldAnchors.length; i++) {
+      const anc = tpl.outfieldAnchors[i];
+      const mappedId = lineupMap[anc.role];
+      let pl = starters.find((p) => p.id === mappedId && !usedIds.has(p.id));
+      if (!pl) {
+        while (fallbackIdx < remainingOutfield.length && usedIds.has(remainingOutfield[fallbackIdx].id)) {
+          fallbackIdx++;
+        }
+        pl = remainingOutfield[fallbackIdx++];
+      }
+      if (!pl) continue;
+      usedIds.add(pl.id);
+      const wx = anc.x * xScale + mSpec.offsetX;
+      const wy = anc.y;
+      nodes.push({
+        player: pl,
+        role: anc.role,
+        sx: mapX(wx),
+        sy: mapY(wy),
+        num: this.getShirtNumber(pl, i + 2),
+      });
+    }
+
+    // Formation skeleton lines (connecting outfielders in shape order)
+    const outfieldNodes = nodes.slice(1);
+    const skeletonLines: string[] = [];
+    for (let i = 0; i < outfieldNodes.length; i++) {
+      for (let j = i + 1; j < outfieldNodes.length; j++) {
+        const a = outfieldNodes[i];
+        const b = outfieldNodes[j];
+        skeletonLines.push(
+          `<line x1="${a.sx.toFixed(1)}" y1="${a.sy.toFixed(1)}" x2="${b.sx.toFixed(1)}" y2="${b.sy.toFixed(1)}" stroke="rgba(238,246,240,0.18)" stroke-width="1.3" stroke-dasharray="5 5" />`,
+        );
+      }
+    }
+
+    // Warm gold pair-chemistry link arcs between starters with Lv.2+ chemistry (curved away from center to avoid CAM overlap)
+    const chemLinks: string[] = [];
+    for (let i = 0; i < outfieldNodes.length; i++) {
+      for (let j = i + 1; j < outfieldNodes.length; j++) {
+        const a = outfieldNodes[i];
+        const b = outfieldNodes[j];
+        const chem = getPairChem(this.season.pairChemistry, a.player.id, b.player.id);
+        const lv = getPairChemistryLevel(chem);
+        if (lv >= 2) {
+          const mx = (a.sx + b.sx) / 2;
+          const my = (a.sy + b.sy) / 2;
+          const bowY = my >= padY + fh / 2 ? 32 : -32;
+          const cx = mx;
+          const cy = Math.max(padY + 26, Math.min(padY + fh - 20, my + bowY));
+          const lx = (a.sx + 2 * cx + b.sx) / 4;
+          const ly = (a.sy + 2 * cy + b.sy) / 4;
+          chemLinks.push(`
+            <path d="M ${a.sx.toFixed(1)} ${a.sy.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${b.sx.toFixed(1)} ${b.sy.toFixed(1)}" fill="none" stroke="#EAB348" stroke-width="2.1" stroke-dasharray="6 4" stroke-opacity="0.88" />
+            <rect x="${(lx - 26).toFixed(1)}" y="${(ly - 9).toFixed(1)}" width="52" height="18" rx="9" fill="rgba(22,19,11,0.92)" stroke="rgba(234,179,72,0.72)" stroke-width="1" />
+            <text x="${lx.toFixed(1)}" y="${(ly + 3.5).toFixed(1)}" text-anchor="middle" fill="#F4C760" font-size="10" font-weight="700" font-family="'DIN Alternate','SF Pro Display',sans-serif">默契 Lv.${lv}</text>
+          `);
+        }
+      }
+    }
+
+    // Mowed turf stripes
+    const stripes = Array.from({ length: 10 })
+      .map((_, i) => {
+        const sw = fw / 10;
+        const fill = i % 2 === 0 ? '#1B5235' : '#1E593A';
+        return `<rect x="${(padX + i * sw).toFixed(1)}" y="${padY}" width="${(sw + 0.5).toFixed(1)}" height="${fh}" fill="${fill}" />`;
+      })
+      .join('');
+
+    const midX = padX + fw / 2;
+    const midY = padY + fh / 2;
+    const pbW = (5.5 / 40) * fw;
+    const pbH = (10 / 24) * fh;
+    const gbW = (2.2 / 40) * fw;
+    const gbH = (5.6 / 24) * fh;
+
+    // Interactive Starter Tokens
+    const tokensHtml = nodes
+      .map((n) => {
+        const sel = n.player.id === this.squadSelectedId;
+        const meta = SCHOOL_META[n.player.brainSpecies];
+        const labelText = `${n.player.name} · ${n.role}`;
+        const pillW = Math.max(66, labelText.length * 8.5 + 18);
+        return `
+          <g class="squad-pitch-token" data-squad-card="${n.player.id}" role="button" tabindex="0" aria-label="${n.player.name} ${n.role}">
+            <ellipse cx="${(n.sx + 2).toFixed(1)}" cy="${(n.sy + 20).toFixed(1)}" rx="17" ry="6" fill="rgba(4,14,8,0.46)" />
+            ${
+              sel
+                ? `<circle cx="${n.sx.toFixed(1)}" cy="${n.sy.toFixed(1)}" r="25" fill="none" stroke="#EAB348" stroke-width="2" stroke-dasharray="5 3" />`
+                : `<circle cx="${n.sx.toFixed(1)}" cy="${n.sy.toFixed(1)}" r="21.5" fill="none" stroke="rgba(250,230,178,0.34)" stroke-width="1.3" />`
+            }
+            <circle class="squad-token-ring" cx="${n.sx.toFixed(1)}" cy="${n.sy.toFixed(1)}" r="18" fill="#DC4C3E" stroke="${sel ? '#F5D47A' : '#FAF4E8'}" stroke-width="${sel ? '2.6' : '2.1'}" />
+            <circle cx="${(n.sx + 12.8).toFixed(1)}" cy="${(n.sy - 12.8).toFixed(1)}" r="4.2" fill="${meta.accentHex}" stroke="#0D1410" stroke-width="1.4" />
+            <text x="${n.sx.toFixed(1)}" y="${(n.sy + 5).toFixed(1)}" text-anchor="middle" fill="#FAF8F5" font-size="15" font-weight="700" font-family="'DIN Alternate','SF Pro Display',sans-serif">${n.role === 'GK' ? 'GK' : n.num}</text>
+            <rect x="${(n.sx - pillW / 2).toFixed(1)}" y="${(n.sy + 23).toFixed(1)}" width="${pillW.toFixed(1)}" height="20" rx="5" fill="rgba(16,13,12,0.95)" stroke="${sel ? '#EAB348' : 'rgba(240,174,114,0.55)'}" stroke-width="${sel ? '1.3' : '1'}" />
+            <text x="${n.sx.toFixed(1)}" y="${(n.sy + 36.5).toFixed(1)}" text-anchor="middle" fill="#FFF9F2" font-size="11" font-weight="600" font-family="'PingFang SC','SF Pro Display',sans-serif">${labelText}</text>
+          </g>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="squad-pitch-wrap">
+        <svg class="squad-pitch-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" aria-label="5v5 战术站位图">
+          <rect x="0" y="0" width="${W}" height="${H}" fill="#123724" />
+          ${stripes}
+          <rect x="${padX}" y="${padY}" width="${fw}" height="${fh}" fill="none" stroke="rgba(238,246,240,0.52)" stroke-width="1.8" />
+          <line x1="${midX}" y1="${padY}" x2="${midX}" y2="${padY + fh}" stroke="rgba(238,246,240,0.5)" stroke-width="1.6" />
+          <circle cx="${midX}" cy="${midY}" r="${(fh * 0.145).toFixed(1)}" fill="none" stroke="rgba(238,246,240,0.5)" stroke-width="1.6" />
+          <circle cx="${midX}" cy="${midY}" r="3.2" fill="rgba(238,246,240,0.65)" />
+          <rect x="${padX}" y="${(midY - pbH / 2).toFixed(1)}" width="${pbW.toFixed(1)}" height="${pbH.toFixed(1)}" fill="none" stroke="rgba(238,246,240,0.5)" stroke-width="1.6" />
+          <rect x="${padX}" y="${(midY - gbH / 2).toFixed(1)}" width="${gbW.toFixed(1)}" height="${gbH.toFixed(1)}" fill="none" stroke="rgba(238,246,240,0.48)" stroke-width="1.4" />
+          <rect x="${(padX + fw - pbW).toFixed(1)}" y="${(midY - pbH / 2).toFixed(1)}" width="${pbW.toFixed(1)}" height="${pbH.toFixed(1)}" fill="none" stroke="rgba(238,246,240,0.5)" stroke-width="1.6" />
+          <rect x="${(padX + fw - gbW).toFixed(1)}" y="${(midY - gbH / 2).toFixed(1)}" width="${gbW.toFixed(1)}" height="${gbH.toFixed(1)}" fill="none" stroke="rgba(238,246,240,0.48)" stroke-width="1.4" />
+          <rect x="${(midX - 118).toFixed(1)}" y="${(padY + 6).toFixed(1)}" width="236" height="22" rx="11" fill="rgba(11,20,15,0.86)" stroke="rgba(220,76,62,0.52)" stroke-width="1" />
+          <circle cx="${(midX - 104).toFixed(1)}" cy="${(padY + 17).toFixed(1)}" r="4" fill="#DC4C3E" stroke="#FAF4E8" stroke-width="1" />
+          <text x="${(midX + 6).toFixed(1)}" y="${(padY + 20.5).toFixed(1)}" text-anchor="middle" fill="#F5EFE6" font-size="11" font-weight="600" font-family="'PingFang SC','SF Pro Display',sans-serif">${FORMATION_LABELS[formation]} · ${mSpec.labelZh} · 进攻方向 →</text>
+          ${skeletonLines.join('')}
+          ${chemLinks.join('')}
+          ${tokensHtml}
+        </svg>
+      </div>
+    `;
+  }
+
   private renderSquadView(): void {
     const formPills = document.getElementById('squad-formation-pills');
     const curForm = this.season.activeTactics.formation;
+    const curMent = this.season.defaultMentality ?? 'BALANCED';
     if (formPills) {
       formPills.innerHTML = (['1-2-1', '2-2', '2-1-1', '3-1'] as FormationId[])
         .map(
@@ -2813,39 +3142,27 @@ class FootballManagerApp {
     const bench = this.season.roster.filter((p) => !starterIds.has(p.id));
     const board = document.getElementById('squad-board-mount');
 
-    const cardHtml = (p: Player, idx: number, isStarter: boolean): string => {
-      const role = this.getPlayerRole(p);
+    const benchCardHtml = (p: Player, idx: number): string => {
+      const role = p.position === 'GK' ? 'GK' : '替补';
       const sel = p.id === this.squadSelectedId;
       const stam = Math.round(p.preMatchFitness * 100);
       return `
-        <div class="squad-card ${sel ? 'is-selected' : ''}" data-squad-card="${p.id}">
+        <div class="squad-bench-card ${sel ? 'is-selected' : ''}" data-squad-card="${p.id}">
           <div class="roster-row-top">
-            <span class="pos-badge ${this.getPosBadgeClass(role)}">${isStarter ? role : p.position === 'GK' ? 'GK' : '替补'}</span>
+            <span class="pos-badge ${this.getPosBadgeClass(role)}">${role}</span>
             <span class="roster-name">${p.name}</span>
             <span class="roster-num num">#${this.getShirtNumber(p, idx + 1)}</span>
             <span class="roster-row-right">${renderSchoolBadgeHtml(p.brainSpecies)}</span>
           </div>
           <div class="roster-row-bottom">
-            <span class="roster-archetype">${p.archetypeTag} · ${p.age}岁</span>
-            <span class="num text-sec">总评 ${getPlayerOverall(p)}</span>
-          </div>
-          ${
-            this.settings.staminaEnabled
-              ? `<div class="roster-row-bottom">
-                  <span class="text-muted">赛前体力</span>
-                  <span class="stamina-mini">
+            <span class="roster-archetype">${p.archetypeTag} · 总评 ${getPlayerOverall(p)}</span>
+            ${
+              this.settings.staminaEnabled
+                ? `<span class="stamina-mini">
                     <span class="stamina-bar"><span class="stamina-bar-fill" style="width:${stam}%;background:${this.getStaminaColor(stam)}"></span></span>
                     <span class="stamina-pct num">${stam}%</span>
-                  </span>
-                </div>`
-              : ''
-          }
-          <div class="roster-row-bottom">
-            <span class="text-muted" style="white-space:nowrap">周薪 ¥${p.weeklyWage}</span>
-            ${
-              sel
-                ? `<span class="text-gold fw-700" style="white-space:nowrap;font-size:11.5px">已选中 · 点他人互换</span>`
-                : `<button class="stat-chip" data-squad-swap="${p.id}" type="button">${isStarter ? '选为首发' : '换入首发'}</button>`
+                  </span>`
+                : `<span class="text-muted num">¥${p.weeklyWage}/周</span>`
             }
           </div>
         </div>
@@ -2853,12 +3170,12 @@ class FootballManagerApp {
     };
 
     if (board) {
-      const curMent = this.season.defaultMentality ?? 'BALANCED';
+      const pitchSvg = this.renderSquadTacticalPitchSvg(starters, curForm, curMent);
       board.innerHTML = `
         <div>
-          <div class="section-head">
-            <h3 class="section-title">默认攻防策略（初始与开赛生效 · 比赛中可随时切换）</h3>
-            <span class="text-muted">全 4 种 AI 流派统一遵循阵型纪律</span>
+          <div class="section-head" style="margin-bottom:6px">
+            <h3 class="section-title">攻防策略（全 4 种 AI 流派统一遵循阵型纪律）</h3>
+            <span class="text-muted">切换阵型自动同步至「训练场 · 全队合练场」</span>
           </div>
           <div class="squad-mentality-bar">
             ${MENTALITY_ORDER.map((m) => {
@@ -2873,20 +3190,19 @@ class FootballManagerApp {
             }).join('')}
           </div>
         </div>
-        <div class="panel-sep"></div>
         <div>
-          <div class="section-head">
-            <h3 class="section-title">首发 5 人（${FORMATION_LABELS[curForm]} · 熟练度 ${Math.round((this.season.formationMastery[curForm] ?? 0) * 100)}%）</h3>
-            <span class="text-muted">点击选中一名球员，再点另一名球员即可互换首发与替补</span>
+          <div class="section-head" style="margin-bottom:6px">
+            <h3 class="section-title">5v5 首发阵型图（${FORMATION_LABELS[curForm]} · 熟练度 ${Math.round((this.season.formationMastery[curForm] ?? 0) * 100)}%）</h3>
+            <span class="text-muted">点场上球员查看档案 · 再点另一名首发或替补即可一键换位</span>
           </div>
-          <div class="squad-grid">${starters.map((p, i) => cardHtml(p, i, true)).join('')}</div>
+          ${pitchSvg}
         </div>
-        <div class="panel-sep"></div>
         <div>
-          <div class="section-head">
+          <div class="section-head" style="margin-bottom:6px">
             <h3 class="section-title">替补席（${bench.length} 人）</h3>
+            <span class="text-muted">选中场上首发后点替补即可换入首发</span>
           </div>
-          <div class="squad-grid">${bench.map((p, i) => cardHtml(p, i + 10, false)).join('')}</div>
+          <div class="squad-bench-strip">${bench.map((p, i) => benchCardHtml(p, i + 10)).join('')}</div>
         </div>
       `;
 
@@ -2894,9 +3210,9 @@ class FootballManagerApp {
         b.addEventListener('click', () => this.changeDefaultMentality(b.dataset.squadMentality as MentalityId));
       });
 
-      board.querySelectorAll<HTMLElement>('[data-squad-card]').forEach((el) => {
+      board.querySelectorAll<Element>('[data-squad-card]').forEach((el) => {
         el.addEventListener('click', () => {
-          const pid = el.dataset.squadCard!;
+          const pid = el.getAttribute('data-squad-card')!;
           if (this.squadSelectedId && this.squadSelectedId !== pid) {
             this.trySwapSquadPlayers(this.squadSelectedId, pid);
           } else {
@@ -2907,7 +3223,7 @@ class FootballManagerApp {
       });
     }
 
-    // Right inspector for selected player (full radar + playstyle + AI species experimentation!)
+    // Right inspector for selected player (full radar + skills + playstyle + AI species experimentation)
     const insp = document.getElementById('squad-inspector-mount');
     const selPlayer = this.season.roster.find((p) => p.id === this.squadSelectedId) ?? starters[0];
     if (insp && selPlayer) {
@@ -2916,22 +3232,23 @@ class FootballManagerApp {
         .map((o) => ({ o, c: getPairChem(this.season.pairChemistry, selPlayer.id, o.id) }))
         .filter((x) => x.c > 0)
         .sort((a, b) => b.c - a.c)
-        .slice(0, 3);
+        .slice(0, 2);
 
       insp.innerHTML = `
-        <div class="section-head">
+        <div class="section-head" style="margin-bottom:0">
           <h3 class="panel-title">${selPlayer.name} · ${selPlayer.archetypeTag}</h3>
           ${renderSchoolBadgeHtml(selPlayer.brainSpecies)}
         </div>
-        <div class="text-muted" style="font-size:12px">
-          ${selPlayer.age} 岁（预计 ${selPlayer.retirementAge} 岁退役）· 合同价 ¥${selPlayer.contractValue} · 周薪 ¥${selPlayer.weeklyWage}
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <span class="text-muted" style="font-size:11.5px">${selPlayer.age} 岁 · 合同 ¥${selPlayer.contractValue} · 周薪 ¥${selPlayer.weeklyWage}</span>
+          ${this.renderSkillPillsHtml(selPlayer)}
         </div>
         <div id="squad-radar-box" class="radar-mount"></div>
         <div id="squad-playstyle-box" class="playstyle-mount"></div>
         <div class="panel-sep"></div>
         <div>
-          <div class="section-head">
-            <h3 class="section-title">切换球员 AI 决策流派（实时实验）</h3>
+          <div class="section-head" style="margin-bottom:6px">
+            <h3 class="section-title">切换 AI 决策流派（实时实验）</h3>
           </div>
           <div class="species-picker">
             ${PHASE1_SPECIES.map(
@@ -2945,17 +3262,13 @@ class FootballManagerApp {
         </div>
         ${
           pairs.length > 0
-            ? `<div class="panel-sep"></div>
-               <div>
-                 <div class="section-head"><h3 class="section-title">双人配合默契</h3></div>
-                 <div class="digest-rows">
-                   ${pairs
-                     .map(
-                       ({ o, c }) =>
-                         `<div class="digest-row"><span>${o.name}</span><strong class="text-gold num">Lv.${getPairChemistryLevel(c)} (${Math.round(c * 100)}%)</strong></div>`,
-                     )
-                     .join('')}
-                 </div>
+            ? `<div class="digest-rows" style="margin-top:2px">
+                 ${pairs
+                   .map(
+                     ({ o, c }) =>
+                       `<div class="digest-row"><span class="text-muted">默契 · ${o.name}</span><strong class="text-gold num">Lv.${getPairChemistryLevel(c)} (${Math.round(c * 100)}%)</strong></div>`,
+                   )
+                   .join('')}
                </div>`
             : ''
         }
@@ -2966,6 +3279,8 @@ class FootballManagerApp {
         mountRadar(rBox, {
           position: selPlayer.position,
           primary: selPlayer.stats,
+          width: 280,
+          height: 196,
           staminaEnabled: this.settings.staminaEnabled,
         });
       }
@@ -2988,27 +3303,45 @@ class FootballManagerApp {
         });
       });
     }
+
+    // Bottom Sticky Kickoff CTA & Training Sync Note in Squad Inspector
+    const syncNote = document.getElementById('squad-training-sync-note');
+    const kickLabel = document.getElementById('btn-squad-kickoff-label');
+    const alreadySettled =
+      this.season.trainingSettledWeek === this.season.week &&
+      this.season.lastTrainingReport?.season === this.season.season;
+    const pairLen = getPlayersInTrainingZone(this.season, 'pair').length;
+    const soloLen = getPlayersInTrainingZone(this.season, 'solo').length;
+    const teamLen = getPlayersInTrainingZone(this.season, 'team').length;
+    const activeTrainees = (pairLen === 2 ? 2 : 0) + soloLen + (teamLen >= 2 ? teamLen : 0);
+
+    if (syncNote) {
+      if (this.season.phase === 'OFFSEASON') {
+        syncNote.textContent = '本赛季 14 轮已全部结束 · 前往联赛天梯开启新赛季';
+      } else if (alreadySettled) {
+        syncNote.textContent = `第 ${this.season.week} 轮今日训练已结算 · 可直接回到比赛`;
+      } else {
+        syncNote.textContent = `将同步执行今日训练 · ${activeTrainees} 人参训（${FORMATION_LABELS[curForm]} · ${MENTALITY_CONFIG[curMent].labelZh}）`;
+      }
+    }
+    if (kickLabel) {
+      kickLabel.textContent =
+        this.season.phase === 'OFFSEASON'
+          ? '前往休赛期结算'
+          : alreadySettled
+            ? '继续本轮比赛'
+            : '确认阵容战术 · 立即开赛';
+    }
   }
 
   private changeClubFormation(nextForm: FormationId): void {
-    const oldStarters = getActiveStarters(this.season);
-    const tpl = FORMATION_TEMPLATES[nextForm];
-    const lineup: Record<string, PlayerId> = {};
-    const gk = oldStarters.find((p) => p.position === 'GK') ?? this.season.roster.find((p) => p.position === 'GK')!;
-    const ofs = oldStarters.filter((p) => p.position === 'OUTFIELD');
-    lineup['GK'] = gk.id;
-    let oi = 0;
-    for (const role of tpl.roles) {
-      if (role === 'GK') continue;
-      lineup[role] = ofs[oi++]?.id ?? this.season.roster.find((p) => p.position === 'OUTFIELD')!.id;
-    }
-    this.season.activeTactics = { formation: nextForm, lineup } as FormationSelection;
+    this.season = setDefaultFormation(this.season, nextForm);
     repairLineupAndBench(this.season);
     this.saveSeason();
     this.renderHeader();
     if (this.activeView === 'training') this.renderTrainingView();
     else if (this.activeView === 'squad') this.renderSquadView();
-    this.showToast(`默认阵型已切换为 ${FORMATION_LABELS[nextForm]}`);
+    this.showToast(`默认阵型已切换为 ${FORMATION_LABELS[nextForm]}（已同步全队合练场）`);
   }
 
   private trySwapSquadPlayers(idA: PlayerId, idB: PlayerId): void {
@@ -3286,7 +3619,7 @@ class FootballManagerApp {
         });
       } else {
         headAct.innerHTML = `<button id="btn-go-matchday" class="btn-secondary" type="button">进入第 ${this.season.week} 轮比赛</button>`;
-        document.getElementById('btn-go-matchday')?.addEventListener('click', () => this.switchView('match'));
+        document.getElementById('btn-go-matchday')?.addEventListener('click', () => this.handleConfirmTrainingAndKickoff());
       }
     }
 

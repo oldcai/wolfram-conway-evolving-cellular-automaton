@@ -20,20 +20,26 @@ import { type BrainRegistryOverrides, createPlayerBrain } from './brains/registr
 import {
   applyDirectControlToPlayer,
   applyHalftimeStaminaRecovery,
+  attemptDribbleBeat,
   computeSeekVelocity,
   derivePhysicsProfile,
   executeKick,
   executeRestartKick,
+  findFrontalBlocker,
   fromTeamLocal,
+  getPlayerSkill,
+  initiateWallPass,
   placePlayersForRestart,
   resolveSoftPlayerCollisions,
   stepBallAndPhysicsEvents,
   stepPlayerMovement,
   toTeamLocal,
   triggerRestart,
+  tryExecuteWallPassReturn,
   updateGkStateMachine,
   updatePlayerStamina,
 } from './physics';
+import { RandomEventType, hashToUnitFloat } from './prng';
 import { FORMATION_TEMPLATES, MENTALITY_CONFIG, applyFormationKeepingHarness, updateTacticsForMatch } from './tactics';
 import {
   type BrainSpeciesId,
@@ -89,6 +95,14 @@ function buildPlayerRuntime(
     shieldActive: false,
     shieldStartTick: 0,
     shieldCooldownUntil: 0,
+    carrierHoldTicks: 0,
+    carrierStallTicks: 0,
+    wrongFootedUntil: 0,
+    dribbleBurstUntil: 0,
+    dribbleBurstDirX: 0,
+    dribbleBurstDirY: 0,
+    beatCooldownUntil: 0,
+    wallPassState: null,
     pendingPass: null,
     gkMode: 'POSITION',
     gkModeUntilTick: 0,
@@ -122,6 +136,9 @@ function buildPlayerRuntime(
     sumAnchorDev: 0,
     zeroEnergyStreakTicks: 0,
     maxZeroEnergyStreakTicks: 0,
+    dribbleBeatsAttempted: 0,
+    dribbleBeatsWon: 0,
+    wallPassesCompleted: 0,
   };
 }
 
@@ -352,10 +369,33 @@ export function stepMatchTick(
     updateTacticsForMatch(state, false);
   }
 
-  // Update GK state machines before decision snapshot
+  // Update GK state machines, carrier stall timers, and instant 1-2 WallPass returns before decision snapshot
   for (let i = 0; i < state.players.length; i++) {
-    if (state.players[i].phys.isGk) {
-      updateGkStateMachine(state, state.players[i]);
+    const pl = state.players[i];
+    if (pl.phys.isGk) {
+      updateGkStateMachine(state, pl);
+    }
+    if (pl.wallPassState && state.tick > pl.wallPassState.expiresAtTick) {
+      pl.wallPassState = null;
+    }
+    if (state.possession.phase === 'CONTROLLED' && state.possession.ownerId === pl.player.id) {
+      pl.carrierHoldTicks++;
+      const [plx, ply] = toTeamLocal(pl.team, pl.x, pl.y);
+      const nearCornerOrSlow =
+        Math.hypot(pl.vx, pl.vy) < 1.0 || (Math.abs(plx) > 14.5 && Math.abs(ply) > 7.5);
+      if (nearCornerOrSlow) pl.carrierStallTicks++;
+      else pl.carrierStallTicks = Math.max(0, pl.carrierStallTicks - 2);
+
+      // One-touch Pass 2 return when wall-pass partner receives the ball
+      if (pl.wallPassState?.role === 'WALL') {
+        tryExecuteWallPassReturn(state, pl);
+      } else if (!pl.phys.isGk && (pl.carrierStallTicks >= 120 || pl.carrierHoldTicks >= 210)) {
+        // Hard anti-freeze guarantee: after 2.0s stall or 3.5s continuous hold, force clean cutback pass or inward burst
+        forceCarrierStallRelease(state, pl);
+      }
+    } else {
+      pl.carrierHoldTicks = 0;
+      pl.carrierStallTicks = 0;
     }
   }
 
@@ -491,7 +531,24 @@ export function stepMatchTick(
 
       if (isKickAction) {
         p.commitment = null;
-        if (finalAction.type === 'PassLead' && finalAction.targetSlot !== undefined) {
+        if (
+          finalAction.isWallPassInit &&
+          finalAction.targetSlot !== undefined &&
+          finalAction.wallRunTargetX !== undefined &&
+          finalAction.wallRunTargetY !== undefined
+        ) {
+          const wallMate = state.players[finalAction.targetSlot];
+          if (wallMate && wallMate.team === p.team) {
+            initiateWallPass(
+              state,
+              p,
+              wallMate,
+              finalAction.plannedKickSpeed ?? p.phys.kickMax * 0.78,
+              finalAction.wallRunTargetX,
+              finalAction.wallRunTargetY
+            );
+          }
+        } else if (finalAction.type === 'PassLead' && finalAction.targetSlot !== undefined) {
           // 15-tick wind-up with pair-chemistry early receiver trigger (SPEC 3.3)
           const rec = state.players[finalAction.targetSlot];
           const chem = rec ? getPairChem(state.pairChemistry, p.player.id, rec.player.id) : 0;
@@ -521,6 +578,22 @@ export function stepMatchTick(
             isPass
           );
         }
+      } else if (finalAction.isBeatDefender && finalAction.targetSlot !== undefined) {
+        const blocker = state.players[finalAction.targetSlot];
+        if (blocker && blocker.team !== p.team) {
+          const won = attemptDribbleBeat(state, p, blocker);
+          if (won) {
+            p.commitment = {
+              actionKey: finalAction.actionKey,
+              action: finalAction,
+              startedAtTick: state.tick,
+              minimumUntilTick: state.tick + 24,
+              threatThresholdCrossed: false,
+            };
+          } else {
+            p.commitment = null;
+          }
+        }
       } else {
         const isSame = p.commitment?.actionKey === finalAction.actionKey;
         p.commitment = {
@@ -533,6 +606,56 @@ export function stepMatchTick(
       }
     } else if (brain.mode === 'DIRECT_CONTROL' && brain.computeDirectControl) {
       p.directOutput = brain.computeDirectControl(ctx, style);
+
+      // Enable 1v1 Dribble-Beat & 1-2 Wall-Pass maneuvers for DIRECT_CONTROL (sparse_growth_rnn & nca_local_field) carriers
+      if (
+        posSnap.ownerId === p.player.id &&
+        state.possession.ownerId === p.player.id &&
+        !p.phys.isGk &&
+        p.directOutput &&
+        !p.directOutput.kickIntent &&
+        state.tick >= p.beatCooldownUntil
+      ) {
+        const blocker = findFrontalBlocker(p, state.players, 1.3, 2.9);
+        if (blocker) {
+          const wallSkill = getPlayerSkill(p.player, 'wallPass');
+          const beatSkill = getPlayerSkill(p.player, 'dribbleBeat');
+          const rollTry = hashToUnitFloat({
+            matchSeed: state.seed,
+            tick: state.tick,
+            actorSlot: p.slotIndex,
+            targetSlot: blocker.slotIndex,
+            eventType: RandomEventType.DRIBBLE_BEAT,
+            drawIndex: 2,
+          });
+          let didWall = false;
+          const pTryWall = 0.08 + 0.30 * wallSkill;
+          if (rollTry < pTryWall) {
+            const [ax, ay] = toTeamLocal(p.team, p.x, p.y);
+            const [bx, by] = toTeamLocal(p.team, blocker.x, blocker.y);
+            for (let m = 0; m < state.players.length; m++) {
+              const mate = state.players[m];
+              if (mate.team !== p.team || mate.slotIndex === p.slotIndex || mate.phys.isGk) continue;
+              const dm = dist2(p.x, p.y, mate.x, mate.y);
+              if (dm < 3.5 || dm > 10.0) continue;
+              const plan = solvePassFeet(state.ball.x, state.ball.y, mate.x, mate.y, p.phys.kickMax, 5.0);
+              if (plan) {
+                const cutSign = ay >= by ? 1 : -1;
+                const [rwx, rwy] = fromTeamLocal(p.team, clamp(Math.max(ax + 4.5, bx + 3.4), -14, 17.2), clamp(ay + cutSign * 1.4, -9.5, 9.5));
+                initiateWallPass(state, p, mate, plan.v0, rwx, rwy);
+                p.beatCooldownUntil = state.tick + 90;
+                didWall = true;
+                break;
+              }
+            }
+          }
+          const pTryBeat = 0.07 + 0.25 * beatSkill;
+          if (!didWall && rollTry >= pTryWall && rollTry < pTryWall + pTryBeat) {
+            attemptDribbleBeat(state, p, blocker);
+            p.beatCooldownUntil = Math.max(p.beatCooldownUntil, state.tick + 120);
+          }
+        }
+      }
     }
 
     const elapsedMs = performance.now() - t0;
@@ -571,9 +694,56 @@ export function stepMatchTick(
     } else if (p.phys.isGk && (p.gkMode === 'REACTING' || p.gkMode === 'RECOVERING')) {
       desVx = 0;
       desVy = 0;
+    } else if (isOwner && state.tick < p.dribbleBurstUntil) {
+      // Active 1v1 Dribble-Beat burst past the wrong-footed defender (1.12x speed)
+      const burstSpeed = p.phys.baseSpeed * 1.12;
+      desVx = p.dribbleBurstDirX * burstSpeed;
+      desVy = p.dribbleBurstDirY * burstSpeed;
+      isEmergency = true;
+    } else if (!isOwner && p.wallPassState?.role === 'PASSER' && state.tick < p.wallPassState.expiresAtTick) {
+      // 1-2 Give-and-Go sprint past the defender into open receiving stride
+      [desVx, desVy] = computeSeekVelocity(
+        p,
+        p.wallPassState.runTargetX,
+        p.wallPassState.runTargetY,
+        1.0,
+        state.config.stamina.enabled
+      );
+      isEmergency = true;
     } else if (p.forcedAction !== 'NONE' && !isOwner) {
       [desVx, desVy] = computeSeekVelocity(p, p.forcedTargetX, p.forcedTargetY, 1.0, state.config.stamina.enabled);
       isEmergency = true;
+    } else if (
+      !isOwner &&
+      !p.phys.isGk &&
+      p.isPrimaryPresser &&
+      state.possession.controllingTeam !== p.team &&
+      state.possession.ownerId !== null
+    ) {
+      const oppCar = state.players.find((pl) => pl.player.id === state.possession.ownerId);
+      const closeToCarrier = oppCar ? dist2(p.x, p.y, oppCar.x, oppCar.y) <= 7.0 : false;
+      if (oppCar && oppCar.carrierStallTicks >= 48) {
+        // Hard anti-freeze guarantee: primary presser ALWAYS closes down a stalled carrier (> 0.8s)!
+        [desVx, desVy] = computeSeekVelocity(p, oppCar.x, oppCar.y, 1.0, state.config.stamina.enabled);
+        isEmergency = true;
+      } else if (brain.mode === 'DIRECT_CONTROL' && p.directOutput) {
+        const res = applyDirectControlToPlayer(state, p, p.directOutput);
+        desVx = res.desiredVx;
+        desVy = res.desiredVy;
+        wantShield = res.wantShield;
+        isEmergency = closeToCarrier;
+        if (p.directOutput.kickIntent) {
+          p.directOutput = { moveVec: p.directOutput.moveVec, shield: p.directOutput.shield };
+        }
+      } else if (p.commitment) {
+        const act = p.commitment.action;
+        const speedRatio = act.type === 'Press' ? 1.0 : 0.85;
+        isEmergency = act.type === 'Press' || closeToCarrier;
+        [desVx, desVy] = computeSeekVelocity(p, act.targetX, act.targetY, speedRatio, state.config.stamina.enabled);
+      } else if (oppCar) {
+        [desVx, desVy] = computeSeekVelocity(p, oppCar.x, oppCar.y, 0.95, state.config.stamina.enabled);
+        isEmergency = true;
+      }
     } else if (brain.mode === 'DIRECT_CONTROL' && p.directOutput) {
       const res = applyDirectControlToPlayer(state, p, p.directOutput);
       desVx = res.desiredVx;
@@ -723,6 +893,57 @@ function isCommitmentHardAborted(
   if (c.action.type === 'Press' && !p.pressAllowed) return true;
   if (c.action.type === 'ShieldBall' && !p.shieldActive && state.tick < p.shieldCooldownUntil) return true;
   return false;
+}
+
+function forceCarrierStallRelease(state: MatchState, carrier: PlayerRuntime): void {
+  if (state.possession.ownerId !== carrier.player.id) return;
+  const [ax, ay] = toTeamLocal(carrier.team, carrier.x, carrier.y);
+
+  // 1) Prefer crisp cutback / relief pass to best open outfield teammate
+  let bestMate: PlayerRuntime | null = null;
+  let bestPlanSpeed = 0;
+  let bestScore = -1e9;
+  for (let i = 0; i < state.players.length; i++) {
+    const mate = state.players[i];
+    if (mate.team !== carrier.team || mate.slotIndex === carrier.slotIndex || mate.phys.isGk) continue;
+    const plan = solvePassFeet(state.ball.x, state.ball.y, mate.x, mate.y, carrier.phys.kickMax, 5.0);
+    if (!plan) continue;
+    const [mx, my] = toTeamLocal(carrier.team, mate.x, mate.y);
+    let minOpp = 12.0;
+    for (let j = 0; j < state.players.length; j++) {
+      const o = state.players[j];
+      if (o.team !== carrier.team) minOpp = Math.min(minOpp, dist2(mate.x, mate.y, o.x, o.y));
+    }
+    const centralBonus = mx >= 6.0 && Math.abs(my) < 6.0 ? 3.0 : 0;
+    const inwardBonus = (Math.abs(ay) - Math.abs(my)) * 0.45;
+    const sc = minOpp * 0.8 + centralBonus + inwardBonus;
+    if (sc > bestScore) {
+      bestScore = sc;
+      bestMate = mate;
+      bestPlanSpeed = plan.v0;
+    }
+  }
+
+  carrier.carrierStallTicks = 0;
+  carrier.carrierHoldTicks = 0;
+
+  if (bestMate && bestPlanSpeed > 0) {
+    executeKick(state, carrier, bestMate.x, bestMate.y, bestPlanSpeed, bestMate.slotIndex, false, true);
+    carrier.commitment = null;
+    return;
+  }
+
+  // 2) Fallback: decisive inward dribble burst toward opponent penalty spot / central lane
+  const targetLx = ax > 12.0 ? 12.0 : clamp(ax + 3.0, -10.0, 14.0);
+  const targetLy = ay >= 0 ? Math.max(-2.0, ay - 5.0) : Math.min(2.0, ay + 5.0);
+  const [tx, ty] = fromTeamLocal(carrier.team, targetLx, targetLy);
+  const dx = tx - carrier.x;
+  const dy = ty - carrier.y;
+  const d = Math.hypot(dx, dy) || 1;
+  carrier.dribbleBurstUntil = state.tick + 24;
+  carrier.dribbleBurstDirX = dx / d;
+  carrier.dribbleBurstDirY = dy / d;
+  carrier.commitment = null;
 }
 
 function forceGkDistribute(state: MatchState, gk: PlayerRuntime): void {

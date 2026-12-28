@@ -87,7 +87,6 @@
 
       <nav class="main-nav" role="tablist" aria-label="主功能导航">
         <button class="nav-tab is-active" role="tab" aria-selected="true" data-nav="training">训练场</button>
-        <button class="nav-tab" role="tab" aria-selected="false" data-nav="match">比赛日</button>
         <button class="nav-tab" role="tab" aria-selected="false" data-nav="squad">阵容战术</button>
         <button class="nav-tab" role="tab" aria-selected="false" data-nav="market">转会市场</button>
         <button class="nav-tab nav-tab--ladder" role="tab" aria-selected="false" data-nav="league">
@@ -228,17 +227,28 @@
           </div>
         </aside>
 
-        <!-- Center Spatial Pitch Board: 3 Simultaneous Tactical Drop-Zones -->
+        <!-- Center Spatial Pitch Board: Tactics Guidance Bar + 3 Simultaneous Drop-Zones -->
         <section class="spatial-board" aria-label="训练场地分配板">
+          <!-- Sleek 1-Line Tactics → Training Linkage Strip -->
+          <div id="tactics-rec-bar" class="tactics-rec-bar">
+            <div class="tactics-rec-left">
+              <span id="tactics-rec-badge" class="tactics-rec-badge">战术联动</span>
+              <span id="tactics-rec-text" class="tactics-rec-text">推荐：双人配合（二过一与默契）+ 个人专项</span>
+            </div>
+            <button id="btn-apply-tactics-rec" class="mini-action-btn" type="button">按战术匹配科目</button>
+          </div>
+
           <!-- Station 1 (Hero): Pair Chemistry 2v2 + GK -->
           <div id="zone-pair" class="panel station-card station-pair drop-zone" data-drop-zone="pair">
             <div class="station-head">
               <div class="station-head-left">
                 <h2 class="station-title">双人配合场</h2>
-                <span class="station-tag">2v2 + 门将 · 默契演练</span>
+                <span class="station-tag">2v2 + 门将 · 默契与二过一</span>
                 <span id="pair-chem-badge" class="chem-pill num">默契 Lv.2 · 22%</span>
+                <span id="pair-wallpass-badge" class="skill-micro-pill num">二过一 Lv.2</span>
               </div>
               <div class="station-head-right">
+                <span id="rec-tag-pair" class="rec-zone-pill" hidden>推荐</span>
                 <label class="inline-check">
                   <input id="chk-pair-nudge-board" type="checkbox" checked />
                   <span>协同微调</span>
@@ -269,9 +279,12 @@
               <div class="station-head">
                 <div class="station-head-left">
                   <h2 class="station-title">个人专项场</h2>
-                  <span id="solo-cost-tag" class="station-tag">属性 / 球风打磨</span>
+                  <span id="solo-cost-tag" class="station-tag">技巧 / 属性 / 球风</span>
                 </div>
-                <span id="solo-zone-count" class="zone-count num">1 / 2</span>
+                <div class="station-head-right">
+                  <span id="rec-tag-solo" class="rec-zone-pill" hidden>推荐</span>
+                  <span id="solo-zone-count" class="zone-count num">1 / 2</span>
+                </div>
               </div>
               <div id="solo-assigned-slots" class="solo-slots-grid"></div>
             </div>
@@ -284,6 +297,7 @@
                   <span id="team-mastery-tag" class="station-tag">5v5 阵型熟练度</span>
                 </div>
                 <div class="station-head-right">
+                  <span id="rec-tag-team" class="rec-zone-pill" hidden>推荐</span>
                   <button id="btn-assign-starters-team" class="mini-action-btn" type="button">一键拉入首发</button>
                   <span id="team-zone-count" class="zone-count num">0 / 5</span>
                 </div>
@@ -443,6 +457,14 @@
           </div>
           <div class="panel-sep"></div>
           <div id="squad-inspector-mount" class="squad-inspector-mount"></div>
+          <div class="panel-sep"></div>
+          <div class="squad-kickoff-footer">
+            <div id="squad-training-sync-note" class="squad-sync-note">将同步执行今日训练 · 3 人参训</div>
+            <button id="btn-squad-kickoff" class="btn-primary-cta" type="button">
+              <span id="btn-squad-kickoff-label">确认阵容战术 · 立即开赛</span>
+              <svg width="14" height="14" aria-hidden="true"><use href="#icon-play"></use></svg>
+            </button>
+          </div>
         </aside>
       </section>
 

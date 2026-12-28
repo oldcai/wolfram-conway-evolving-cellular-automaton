@@ -63,6 +63,11 @@ interface PlayerBase {
   archetypeTag: string;
   brainSpecies: BrainSpeciesId;
   brainGenomeId?: string;
+  /** Optional trainable on-ball technical skills [0..1] (defaults to 0.35 if omitted) */
+  skills?: {
+    dribbleBeat: number;
+    wallPass: number;
+  };
   careerGrowthUsed: number;    // 0..18
   careerDecline: number;       // >= 0
   preMatchFitness: number;     // 0.60..1.00
@@ -218,6 +223,12 @@ export interface CandidateAction {
   /** Auxiliary fields for fixed-polarity playstyle interactions */
   ballProgress?: number;
   actorProgress?: number;
+  /** Optional technical maneuver metadata (1v1 beat / 1-2 wall pass / cutback escape) */
+  isBeatDefender?: boolean;
+  isWallPassInit?: boolean;
+  wallRunTargetX?: number;
+  wallRunTargetY?: number;
+  skillBonus?: number;
 }
 
 export interface ActionCommitment {
@@ -275,6 +286,21 @@ export interface PlayerRuntime {
   shieldActive: boolean;
   shieldStartTick: number;
   shieldCooldownUntil: number;
+  // Corner/stall anti-freeze tracking & 1v1 beat / 1-2 wall-pass runtime states
+  carrierHoldTicks: number;
+  carrierStallTicks: number;
+  wrongFootedUntil: number;
+  dribbleBurstUntil: number;
+  dribbleBurstDirX: number;
+  dribbleBurstDirY: number;
+  beatCooldownUntil: number;
+  wallPassState: {
+    role: 'PASSER' | 'WALL';
+    partnerSlot: number;
+    expiresAtTick: number;
+    runTargetX: number;
+    runTargetY: number;
+  } | null;
   // Pass wind-up state (for PassLead pair-chemistry trigger)
   pendingPass: {
     action: CandidateAction;
@@ -319,6 +345,9 @@ export interface PlayerRuntime {
   sumAnchorDev: number;
   zeroEnergyStreakTicks: number;
   maxZeroEnergyStreakTicks: number;
+  dribbleBeatsAttempted: number;
+  dribbleBeatsWon: number;
+  wallPassesCompleted: number;
 }
 
 export interface BallRuntime {
@@ -385,7 +414,21 @@ export interface IPlayerBrain {
 export interface MatchEvent {
   tick: number;
   activeTick: number;
-  type: 'GOAL' | 'SHOT' | 'SAVE' | 'TACKLE' | 'PASS' | 'INTERCEPT' | 'RESTART' | 'SHOUT' | 'TACTIC' | 'SUB' | 'HALFTIME' | 'FULLTIME';
+  type:
+    | 'GOAL'
+    | 'SHOT'
+    | 'SAVE'
+    | 'TACKLE'
+    | 'PASS'
+    | 'INTERCEPT'
+    | 'RESTART'
+    | 'SHOUT'
+    | 'TACTIC'
+    | 'SUB'
+    | 'DRIBBLE_BEAT'
+    | 'WALL_PASS'
+    | 'HALFTIME'
+    | 'FULLTIME';
   team?: TeamId;
   actorId?: PlayerId;
   targetId?: PlayerId;

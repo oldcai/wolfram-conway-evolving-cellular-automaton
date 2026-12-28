@@ -217,6 +217,7 @@ export class ActionGroupedUtilityBrain implements IPlayerBrain {
         }
         q += this.w.outfield.urgency * uGame * ACTION_RISK_DIRECTION[a.type];
         q += computeStyleBonus(a, style);
+        if (a.skillBonus) q += a.skillBonus;
       }
 
       scores[i] = q;

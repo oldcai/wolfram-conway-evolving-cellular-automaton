@@ -19,6 +19,7 @@ import {
   type MatchFrame,
   type MatchResult,
   type MatchState,
+  type MentalityId,
   type OutfieldStats,
   type Player,
   type PlayerId,
@@ -36,6 +37,8 @@ import {
   type DailyTrainingZoneItem,
   GK_STAT_KEYS,
   OUTFIELD_STAT_KEYS,
+  type PlayerSkillKey,
+  type PlayerSkills,
   type SoloPlayerFocus,
   type TrainingZoneId,
   applyGrowthStat,
@@ -43,9 +46,20 @@ import {
   createDefaultTrainingPlan,
   generatePlayer,
   getAvailableGrowthHeadroom,
+  getDefaultSkillsForPlayer,
+  getSkillLevel,
 } from './generator';
 
-export type { DailyTrainingPlan, DailyTrainingReport, DailyTrainingZoneItem, SoloPlayerFocus, TrainingZoneId };
+export type {
+  DailyTrainingPlan,
+  DailyTrainingReport,
+  DailyTrainingZoneItem,
+  PlayerSkillKey,
+  PlayerSkills,
+  SoloPlayerFocus,
+  TrainingZoneId,
+};
+export { getSkillLevel };
 
 export const ZONE_CAPS: Readonly<Record<Exclude<TrainingZoneId, 'rest'>, number>> = {
   solo: 2,
@@ -60,7 +74,7 @@ function zoneToVenue(zone: Exclude<TrainingZoneId, 'rest'>): TrainingVenueId {
 }
 
 export type TrainingVenueId = 'solo_drill' | 'pair_chemistry' | 'team_scrimmage';
-export type SoloFocusMode = 'stat' | 'style';
+export type SoloFocusMode = 'stat' | 'style' | 'skill';
 
 export const VENUE_FITNESS_COST: Record<TrainingVenueId, number> = {
   solo_drill: 0.10,
@@ -73,9 +87,14 @@ export const WEEKLY_REST_RECOVERY = 0.12;
 export const SOLO_STAT_BASE_GAIN = 2;
 export const SOLO_STAT_BONUS_GAIN = 1;
 export const SOLO_STYLE_NUDGE = 0.12;
+export const SOLO_SKILL_BASE_GAIN = 0.07;
+export const SOLO_SKILL_BONUS_GAIN = 0.05;
 export const PAIR_CHEM_PER_ASSISTED_GOAL = 0.04;
 export const PAIR_CHEM_MAX_SESSION_GAIN = 0.12;
 export const PAIR_CHEM_TEAMWORK_NUDGE = 0.08;
+export const PAIR_WALL_PASS_BASE_GAIN = 0.05;
+export const PAIR_WALL_PASS_EVENT_BONUS = 0.03;
+export const PAIR_WALL_PASS_MAX_SESSION_GAIN = 0.12;
 export const TEAM_SCRIMMAGE_MASTERY_RATE = 0.18;
 
 export const DEFAULT_TRAINING_CONFIG: TrainingConfig = {
@@ -96,6 +115,7 @@ export interface SoloDrillRequest {
   targetStats?: readonly string[]; // 1..2 stat keys for stat mode
   styleAxis?: keyof PlaystyleZ;    // 1 axis for style mode (outfield only)
   styleDirection?: 1 | -1;
+  skillKey?: PlayerSkillKey;       // for skill mode (outfield only)
 }
 
 export interface PairChemistryRequest {
@@ -128,8 +148,22 @@ export interface TrainingDeltaSummary {
   soloStatDeltas?: Record<string, number>;
   soloObjectiveAchieved?: boolean;
   soloStyleDelta?: { axis: keyof PlaystyleZ; from: number; to: number };
+  soloSkillDelta?: {
+    key: PlayerSkillKey;
+    from: number;
+    to: number;
+    levelAfter: 1 | 2 | 3 | 4 | 5;
+    eventsTriggered?: number;
+  };
   pairKey?: string;
   assistedGoals?: number;
+  wallPassesCompleted?: number;
+  wallPassDeltas?: Array<{
+    playerId: PlayerId;
+    from: number;
+    to: number;
+    levelAfter: 1 | 2 | 3 | 4 | 5;
+  }>;
   chemistryBefore?: number;
   chemistryAfter?: number;
   chemistryDelta?: number;
@@ -231,6 +265,10 @@ export function checkTrainingEligibility(
       }
       if (!req.styleAxis || (req.styleDirection !== 1 && req.styleDirection !== -1)) {
         return { eligible: false, reason: '请选择有效的球风维度与调整方向', fitnessCost, participants };
+      }
+    } else if (req.mode === 'skill') {
+      if (p.position !== 'OUTFIELD') {
+        return { eligible: false, reason: '门将不支持外场过人/二过一特技训练', fitnessCost, participants };
       }
     } else {
       const candidates = req.targetStats && req.targetStats.length > 0
@@ -343,6 +381,107 @@ function buildSoloDrillScenario(player: Player, seed: number, recordFrames: bool
       const def = state.players[3];
       def.x = 11.8; def.y = 2.6; def.heading = Math.PI;
       state.ball.x = 6.1; state.ball.y = -0.8; state.ball.vx = 0; state.ball.vy = 0;
+      state.possession.phase = 'CONTROLLED';
+      state.possession.ownerId = att.player.id;
+      state.possession.controllingTeam = 'HOME';
+      state.possession.lastTouchTeam = 'HOME';
+      state.possession.lastTouchPlayerId = att.player.id;
+    },
+  };
+}
+
+function buildSkillDrillScenario(
+  player: Player,
+  skillKey: PlayerSkillKey,
+  seed: number,
+  recordFrames: boolean
+): Scenario {
+  const rng = new ClubRng(seed ^ (skillKey === 'dribbleBeat' ? 0x6101 : 0x6202));
+  const hGk = makeDummySparringPlayer('skill_h_gk', 'GK', 1, seed + 17);
+  const rawAwayGk = makeDummySparringPlayer('skill_a_gk', 'GK', 1, seed + 29);
+  const aGk: Player =
+    rawAwayGk.position === 'GK'
+      ? {
+          ...rawAwayGk,
+          stats: { reflex: 50, positioning: 48, rush: 44, distribution: 48, physical: 46, stamina: 50 },
+        }
+      : rawAwayGk;
+  const def = generatePlayer(rng, {
+    id: 'skill_def',
+    position: 'OUTFIELD',
+    tier: 1,
+    brainSpecies: 'rule_utility',
+    archetypeTag: '重型中卫',
+  });
+
+  if (skillKey === 'wallPass') {
+    const rawMate = generatePlayer(rng, {
+      id: 'skill_wall_mate',
+      position: 'OUTFIELD',
+      tier: 1,
+      brainSpecies: 'rule_utility',
+      archetypeTag: '节拍中场',
+    });
+    const wallMate: Player = {
+      ...rawMate,
+      skills: { dribbleBeat: 0.35, wallPass: Math.max(0.65, rawMate.skills?.wallPass ?? 0.5) },
+    };
+    return {
+      id: `solo_skill_wall_${player.id}`,
+      controlledSide: 'HOME',
+      durationTicks: 480,
+      objective: 'GOAL_DIFF',
+      matchConfig: {
+        durationTicks: 480,
+        stamina: { enabled: false, capErosionEnabled: false },
+        recordFrames,
+        frameStride: 2,
+      },
+      homeFormation: '1-2-1',
+      awayFormation: '1-2-1',
+      homePlayers: [hGk, player, wallMate],
+      awayPlayers: [aGk, def],
+      customInit: (state: MatchState) => {
+        state.players[0].x = -18.5; state.players[0].y = 0; state.players[0].heading = 0;
+        const att = state.players[1];
+        const mate = state.players[2];
+        att.x = 6.5; att.y = -2.8; att.heading = 0.25;
+        mate.x = 10.4; mate.y = 2.4; mate.heading = Math.PI * 0.1;
+        state.players[3].x = 18.4; state.players[3].y = 0; state.players[3].heading = Math.PI;
+        state.players[4].x = 10.8; state.players[4].y = -1.6; state.players[4].heading = Math.PI;
+        state.ball.x = att.x + 0.58; state.ball.y = att.y; state.ball.vx = 0; state.ball.vy = 0;
+        state.possession.phase = 'CONTROLLED';
+        state.possession.ownerId = att.player.id;
+        state.possession.controllingTeam = 'HOME';
+        state.possession.lastTouchTeam = 'HOME';
+        state.possession.lastTouchPlayerId = att.player.id;
+      },
+    };
+  }
+
+  // dribbleBeat: crisp 1v1 facing frontal blocker + reserve GK
+  return {
+    id: `solo_skill_beat_${player.id}`,
+    controlledSide: 'HOME',
+    durationTicks: 480,
+    objective: 'GOAL_DIFF',
+    matchConfig: {
+      durationTicks: 480,
+      stamina: { enabled: false, capErosionEnabled: false },
+      recordFrames,
+      frameStride: 2,
+    },
+    homeFormation: '1-2-1',
+    awayFormation: '1-2-1',
+    homePlayers: [hGk, player],
+    awayPlayers: [aGk, def],
+    customInit: (state: MatchState) => {
+      state.players[0].x = -18.5; state.players[0].y = 0; state.players[0].heading = 0;
+      const att = state.players[1];
+      att.x = 6.5; att.y = 0; att.heading = 0;
+      state.players[2].x = 18.4; state.players[2].y = 0; state.players[2].heading = Math.PI;
+      state.players[3].x = 10.5; state.players[3].y = 0.25; state.players[3].heading = Math.PI;
+      state.ball.x = att.x + 0.58; state.ball.y = att.y; state.ball.vx = 0; state.ball.vy = 0;
       state.possession.phase = 'CONTROLLED';
       state.possession.ownerId = att.player.id;
       state.possession.controllingTeam = 'HOME';
@@ -542,8 +681,8 @@ function cloneState(state: ClubSeasonState): ClubSeasonState {
     trainingSettledWeek: state.trainingSettledWeek ?? null,
     roster: state.roster.map((p) =>
       p.position === 'GK'
-        ? { ...p, stats: { ...p.stats }, potentialCap: { ...p.potentialCap } }
-        : { ...p, stats: { ...p.stats }, potentialCap: { ...p.potentialCap }, style: { ...p.style } }
+        ? { ...p, stats: { ...p.stats }, potentialCap: { ...p.potentialCap }, skills: p.skills ? { ...p.skills } : undefined }
+        : { ...p, stats: { ...p.stats }, potentialCap: { ...p.potentialCap }, style: { ...p.style }, skills: p.skills ? { ...p.skills } : undefined }
     ),
     bench: [...state.bench],
     pairChemistry: { ...state.pairChemistry },
@@ -571,7 +710,10 @@ function executeDrillScenario(
 
   if (req.venue === 'solo_drill') {
     const p = state.roster.find((r) => r.id === req.playerId)!;
-    const sc = buildSoloDrillScenario(p, drillSeed, recordFrames);
+    const sc =
+      req.mode === 'skill' && p.position === 'OUTFIELD'
+        ? buildSkillDrillScenario(p, req.skillKey ?? 'dribbleBeat', drillSeed, recordFrames)
+        : buildSoloDrillScenario(p, drillSeed, recordFrames);
     const result = runScenario(sc, drillSeed, overrides, false);
     return { result, frames: result.frames, events: result.events, assistedGoals: 0 };
   }
@@ -763,6 +905,25 @@ export function runTrainingSession(
       p = { ...p, style: { ...p.style, [axis]: to } };
       next.roster[idx] = p;
       summary.soloStyleDelta = { axis, from, to };
+    } else if (req.mode === 'skill' && p.position === 'OUTFIELD') {
+      const skillKey: PlayerSkillKey = req.skillKey ?? 'dribbleBeat';
+      const targetEventType = skillKey === 'dribbleBeat' ? 'DRIBBLE_BEAT' : 'WALL_PASS';
+      const eventsTriggered = sim.events.filter((e) => e.type === targetEventType && e.team === 'HOME').length;
+      const achieved = eventsTriggered > 0 || sim.result.homeScore > 0;
+      const curSkills: PlayerSkills = p.skills ? { ...p.skills } : getDefaultSkillsForPlayer(p);
+      const from = curSkills[skillKey];
+      const gain = SOLO_SKILL_BASE_GAIN + (achieved ? SOLO_SKILL_BONUS_GAIN : 0);
+      const to = clamp(+(from + gain).toFixed(4), 0, 1);
+      p = { ...p, skills: { ...curSkills, [skillKey]: to } };
+      next.roster[idx] = p;
+      summary.soloObjectiveAchieved = achieved;
+      summary.soloSkillDelta = {
+        key: skillKey,
+        from,
+        to,
+        levelAfter: getSkillLevel(to),
+        eventsTriggered,
+      };
     } else {
       const achieved =
         p.position === 'GK'
@@ -815,6 +976,25 @@ export function runTrainingSession(
     summary.chemistryDelta = +(after - before).toFixed(4);
     summary.chemistryLevelAfter = getPairChemistryLevel(after);
 
+    const wallPassesCompleted = sim.events.filter((e) => e.type === 'WALL_PASS' && e.team === 'HOME').length;
+    const wpGain = Math.min(
+      PAIR_WALL_PASS_MAX_SESSION_GAIN,
+      PAIR_WALL_PASS_BASE_GAIN + (wallPassesCompleted + sim.assistedGoals) * PAIR_WALL_PASS_EVENT_BONUS
+    );
+    const wallPassDeltas: NonNullable<TrainingDeltaSummary['wallPassDeltas']> = [];
+    for (const pid of [req.playerAId, req.playerBId]) {
+      const idx = next.roster.findIndex((p) => p.id === pid);
+      const pl = next.roster[idx];
+      if (!pl || pl.position !== 'OUTFIELD') continue;
+      const curSkills: PlayerSkills = pl.skills ? { ...pl.skills } : getDefaultSkillsForPlayer(pl);
+      const wpFrom = curSkills.wallPass;
+      const wpTo = clamp(+(wpFrom + wpGain).toFixed(4), 0, 1);
+      next.roster[idx] = { ...pl, skills: { ...curSkills, wallPass: wpTo } };
+      wallPassDeltas.push({ playerId: pid, from: wpFrom, to: wpTo, levelAfter: getSkillLevel(wpTo) });
+    }
+    summary.wallPassesCompleted = wallPassesCompleted;
+    summary.wallPassDeltas = wallPassDeltas;
+
     // Optional manager-consent teamwork nudge ONLY when assisted goal occurred & teamwork < 0
     if (req.nudgeTeamwork && sim.assistedGoals > 0) {
       const nudges: Array<{ playerId: PlayerId; from: number; to: number }> = [];
@@ -855,6 +1035,86 @@ export function runTrainingSession(
 // =============================================================================
 // Persistent Spatial Drag-and-Drop Daily Training Plan API
 // =============================================================================
+
+export interface TacticsTrainingRecommendation {
+  headline: string;
+  reason: string;
+  recommendedZones: TrainingZoneId[];
+  preferredSoloMode: SoloFocusMode;
+  preferredSkill?: PlayerSkillKey;
+  preferredStat?: string;
+}
+
+/**
+ * Returns mentality- and formation-aligned training guidance linking 阵容战术 → 训练场.
+ */
+export function getTacticsTrainingRecommendation(
+  formation: FormationId,
+  mentality: MentalityId
+): TacticsTrainingRecommendation {
+  if (mentality === 'ALL_OUT_ATTACK') {
+    return {
+      headline: '个人专项（1v1 变向过人）+ 双人配合（撞墙二过一）',
+      reason: '疯狗进攻依赖爆点单挑撕开防线，并用撞墙二过一打穿肋部。',
+      recommendedZones: ['solo', 'pair'],
+      preferredSoloMode: 'skill',
+      preferredSkill: 'dribbleBeat',
+    };
+  }
+  if (mentality === 'PARK_THE_BUS') {
+    return {
+      headline: `全队合练（${formation} 防线纪律）+ 个人专项（对抗/体能）`,
+      reason: `铁桶防御需要保持 ${formation} 阵型紧凑度，并强化对抗与耐力。`,
+      recommendedZones: ['team', 'solo'],
+      preferredSoloMode: 'stat',
+      preferredStat: 'power',
+    };
+  }
+  return {
+    headline: '双人配合（二过一与默契）+ 个人专项（均衡补强）',
+    reason: `攻守兼备强调 ${formation} 团队联动与关键位技术打磨。`,
+    recommendedZones: ['pair', 'solo'],
+    preferredSoloMode: 'skill',
+    preferredSkill: 'wallPass',
+  };
+}
+
+function buildSmartSoloFocus(state: ClubSeasonState, player: Player): SoloPlayerFocus {
+  if (player.position === 'GK') {
+    const defaults = pickDefaultSoloStats(player);
+    return { mode: 'stat', targetStat: defaults[0] ?? GK_STAT_KEYS[0] };
+  }
+  const rec = getTacticsTrainingRecommendation(
+    state.activeTactics.formation,
+    state.defaultMentality ?? 'BALANCED'
+  );
+  if (rec.preferredSoloMode === 'skill') {
+    return { mode: 'skill', skillKey: rec.preferredSkill ?? 'dribbleBeat' };
+  }
+  const preferred = rec.preferredStat && canApplyGrowth(player, rec.preferredStat, 1)
+    ? rec.preferredStat
+    : pickDefaultSoloStats(player)[0] ?? OUTFIELD_STAT_KEYS[0];
+  return { mode: 'stat', targetStat: preferred };
+}
+
+/**
+ * One-click helper syncing trainingPlan.teamFormation and solo focus with current tactics
+ * without overwriting player zone placements.
+ */
+export function applyTacticsRecommendedTraining(
+  state: ClubSeasonState,
+  _config: TrainingConfig = DEFAULT_TRAINING_CONFIG
+): ClubSeasonState {
+  const next = cloneState(state);
+  next.trainingPlan.teamFormation = next.activeTactics.formation;
+  for (const p of next.roster) {
+    if (next.trainingPlan.assignments[p.id] === 'solo') {
+      next.trainingPlan.soloFocus[p.id] = buildSmartSoloFocus(next, p);
+    }
+  }
+  next.trainingPlan.inheritedFromWeek = null;
+  return next;
+}
 
 /**
  * Returns all roster players currently assigned to a training zone in canonical roster order.
@@ -954,11 +1214,7 @@ export function movePlayerToTrainingZone(
 
   next.trainingPlan.assignments[playerId] = targetZone;
   if (targetZone === 'solo' && !next.trainingPlan.soloFocus[playerId]) {
-    const defaults = pickDefaultSoloStats(player);
-    next.trainingPlan.soloFocus[playerId] = {
-      mode: 'stat',
-      targetStat: defaults[0] ?? (player.position === 'GK' ? GK_STAT_KEYS[0] : OUTFIELD_STAT_KEYS[0]),
-    };
+    next.trainingPlan.soloFocus[playerId] = buildSmartSoloFocus(next, player);
   }
   next.trainingPlan.inheritedFromWeek = null;
 
@@ -1024,6 +1280,9 @@ export function setSoloPlayerFocus(
   }
   if (focus.mode === 'style' && player.position === 'GK') {
     return { ok: false, reason: '门将不支持外场球风倾向微调', state };
+  }
+  if (focus.mode === 'skill' && player.position === 'GK') {
+    return { ok: false, reason: '门将不支持外场过人/二过一特技训练', state };
   }
   const next = cloneState(state);
   next.trainingPlan.soloFocus[playerId] = { ...focus };
@@ -1175,8 +1434,26 @@ export function runDailyTrainingPlan(
       activeParticipantIds.add(pA.id);
       activeParticipantIds.add(pB.id);
 
+      const wallPassesCompleted = sim.events.filter((e) => e.type === 'WALL_PASS' && e.team === 'HOME').length;
+      const wpGain = Math.min(
+        PAIR_WALL_PASS_MAX_SESSION_GAIN,
+        PAIR_WALL_PASS_BASE_GAIN + (wallPassesCompleted + sim.assistedGoals) * PAIR_WALL_PASS_EVENT_BONUS
+      );
+      const wallPassDeltas: NonNullable<DailyTrainingZoneItem['detail']>['wallPassDeltas'] = [];
+      for (const pid of [pA.id, pB.id]) {
+        const idx = next.roster.findIndex((p) => p.id === pid);
+        const pl = next.roster[idx];
+        if (!pl || pl.position !== 'OUTFIELD') continue;
+        const curSkills: PlayerSkills = pl.skills ? { ...pl.skills } : getDefaultSkillsForPlayer(pl);
+        const wpFrom = curSkills.wallPass;
+        const wpTo = clamp(+(wpFrom + wpGain).toFixed(4), 0, 1);
+        next.roster[idx] = { ...pl, skills: { ...curSkills, wallPass: wpTo } };
+        wallPassDeltas.push({ playerId: pid, from: wpFrom, to: wpTo, levelAfter: getSkillLevel(wpTo) });
+      }
+
       const chemStr = delta > 0 ? `默契 +${delta.toFixed(2)}（Lv.${levelAfter}）` : `无助攻进球（默契 Lv.${levelAfter}）`;
-      const summary = `${pA.name} × ${pB.name}：${sim.assistedGoals} 次助攻进球，${chemStr}`;
+      const wpStr = `撞墙 +${(wpGain * 100).toFixed(0)}%${wallPassesCompleted > 0 ? `（完成 ${wallPassesCompleted} 次）` : ''}`;
+      const summary = `${pA.name} × ${pB.name}：${sim.assistedGoals} 次助攻进球，${chemStr} · ${wpStr}`;
       highlights.push(`双人配合 · ${summary}`);
       items.push({
         zone: 'pair',
@@ -1186,6 +1463,8 @@ export function runDailyTrainingPlan(
         detail: {
           pairKey: pk,
           assistedGoals: sim.assistedGoals,
+          wallPassesCompleted,
+          wallPassDeltas,
           chemistryBefore: before,
           chemistryAfter: after,
           chemistryDelta: +(after - before).toFixed(4),
@@ -1221,7 +1500,11 @@ export function runDailyTrainingPlan(
     }
 
     const soloSeed = (baseSeed ^ 0x5101 ^ sp.id.length * 97) | 0;
-    const sc = buildSoloDrillScenario(sp, soloSeed, true);
+    const isSkillMode = focus.mode === 'skill' && sp.position === 'OUTFIELD';
+    const skillKey: PlayerSkillKey = focus.skillKey ?? 'dribbleBeat';
+    const sc = isSkillMode
+      ? buildSkillDrillScenario(sp, skillKey, soloSeed, true)
+      : buildSoloDrillScenario(sp, soloSeed, true);
     const simResult = runScenario(sc, soloSeed, brainOverrides, false);
     soloPreviewFrames[sp.id] = simResult.frames;
 
@@ -1245,6 +1528,33 @@ export function runDailyTrainingPlan(
         summary,
         fitnessCostApplied: fitnessCost,
         detail: { styleDelta: { axis, from, to } },
+      });
+    } else if (isSkillMode && updated.position === 'OUTFIELD') {
+      const targetEventType = skillKey === 'dribbleBeat' ? 'DRIBBLE_BEAT' : 'WALL_PASS';
+      const eventsTriggered = simResult.events.filter((e) => e.type === targetEventType && e.team === 'HOME').length;
+      const achieved = eventsTriggered > 0 || simResult.homeScore > 0;
+      const curSkills: PlayerSkills = updated.skills ? { ...updated.skills } : getDefaultSkillsForPlayer(updated);
+      const from = curSkills[skillKey];
+      const gain = SOLO_SKILL_BASE_GAIN + (achieved ? SOLO_SKILL_BONUS_GAIN : 0);
+      const to = clamp(+(from + gain).toFixed(4), 0, 1);
+      const levelAfter = getSkillLevel(to);
+      updated = { ...updated, skills: { ...curSkills, [skillKey]: to } };
+      next.roster[idx] = updated;
+      updateFitness(sp.id, fitnessCost);
+      activeParticipantIds.add(sp.id);
+
+      const label = skillKey === 'dribbleBeat' ? '变向过人' : '撞墙二过一';
+      const summary = `${sp.name} ${label} +${Math.round((to - from) * 100)}%（Lv.${levelAfter}）${achieved ? '（达标奖励）' : ''}`;
+      highlights.push(`个人专项 · ${summary}`);
+      items.push({
+        zone: 'solo',
+        playerIds: [sp.id],
+        summary,
+        fitnessCostApplied: fitnessCost,
+        detail: {
+          objectiveAchieved: achieved,
+          skillDelta: { key: skillKey, from, to, levelAfter, eventsTriggered },
+        },
       });
     } else {
       const achieved =

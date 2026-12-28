@@ -227,13 +227,56 @@ export class SparseGrowthRnnBrain implements IPlayerBrain {
 
     let mvX = y[0] + (teamHasBall && !hasBall ? 0.2 * sRuns : 0) + (!teamHasBall ? 0.15 * sAggr * ballDx : 0);
     let mvY = y[1];
+
+    // Primary presser closes directly onto opponent carrier (zero lateral evasion from nearby off-ball blockers!)
+    if (!teamHasBall && actor.isPrimaryPresser) {
+      const bNorm = Math.hypot(bx - ax, by - ay) || 1;
+      mvX = (bx - ax) / bNorm;
+      mvY = (by - ay) / bNorm;
+    }
+
     // Respect cover leash softly when defending
     if (actor.isCoverOwner && !teamHasBall && ax > ancX + 2.5) {
       mvX = Math.min(mvX, -0.6);
     }
 
+    // Corner/byline escape & central cutback pass when stalled or deep in a corner
     let kickIntent: DirectControlOutput['kickIntent'];
-    if (hasBall && (y[2] > 0.12 - 0.15 * sTeam || PITCH_HALF_L - ax <= 11.5)) {
+    const inCornerOrStalled = hasBall && ((ax > 14.0 && Math.abs(ay) > 7.0) || actor.carrierStallTicks > 60);
+    if (inCornerOrStalled) {
+      // Look for an open central teammate for a cutback pass first
+      let cutMateX = 0;
+      let cutMateY = 0;
+      let hasCutMate = false;
+      let bestCutSc = -1e9;
+      for (let i = 0; i < ctx.allPlayers.length; i++) {
+        const o = ctx.allPlayers[i];
+        if (o.team !== team || o.slotIndex === actor.slotIndex || o.phys.isGk) continue;
+        const [ox, oy] = toTeamLocal(team, o.x, o.y);
+        const dM = dist2(ax, ay, ox, oy);
+        if (dM < 2.2 || dM > 16.0) continue;
+        const sc = (Math.abs(ay) - Math.abs(oy)) * 0.9 + (ox >= 6.0 ? 2.5 : 0) - dM * 0.1;
+        if (sc > bestCutSc) {
+          bestCutSc = sc;
+          cutMateX = ox;
+          cutMateY = oy;
+          hasCutMate = true;
+        }
+      }
+      if (hasCutMate) {
+        const pdx = cutMateX - ax;
+        const pdy = cutMateY - ay;
+        kickIntent = {
+          dirX: pdx,
+          dirY: pdy,
+          powerRatio: clamp(0.50 + Math.hypot(pdx, pdy) / 22.0, 0.50, 0.92),
+        };
+      } else {
+        // Drive decisively inward away from corner dead-end
+        mvX = ax > 13.5 ? -0.55 : 0.55;
+        mvY = ay >= 0 ? -0.90 : 0.90;
+      }
+    } else if (hasBall && (y[2] > 0.12 - 0.15 * sTeam || PITCH_HALF_L - ax <= 11.5)) {
       const inShotRange = PITCH_HALF_L - ax <= 16.0;
       if (inShotRange && sTeam < 0.5) {
         kickIntent = {

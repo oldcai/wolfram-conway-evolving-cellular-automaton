@@ -22,19 +22,23 @@ import {
   ballStopDist,
   ballTravelTime,
   clamp,
+  computeTrajectoryInterceptMargin,
   dist2,
   getPlayerEffectiveSpeed,
   integrateBallStep,
+  solvePassFeet,
+  solvePassLead,
 } from './ball';
 import { RandomEventType, hashToGaussian, hashToGaussian2D, hashToUnitFloat } from './prng';
-import type {
-  BallRuntime,
-  DerivedPhysicsProfile,
-  DirectControlOutput,
-  MatchState,
-  Player,
-  PlayerRuntime,
-  TeamId,
+import {
+  type BallRuntime,
+  type DerivedPhysicsProfile,
+  type DirectControlOutput,
+  type MatchState,
+  type Player,
+  type PlayerRuntime,
+  type TeamId,
+  getPairChem,
 } from './types';
 
 export function statHat(val: number): number {
@@ -189,13 +193,17 @@ export function stepPlayerMovement(
 
   let vMax = getPlayerEffectiveSpeed(p, staminaEnabled);
   if (isCarryingBall) vMax *= p.phys.dribbleMul;
+  if (isCarryingBall && currentTick < p.dribbleBurstUntil) vMax *= 1.12;
   if (p.shieldActive) vMax *= 0.35;
   if (currentTick < p.staggerUntil) vMax *= 0.45;
   if (currentTick < p.stumbleUntil) vMax *= 0.40;
+  if (currentTick < p.wrongFootedUntil) vMax *= 0.45;
   if (p.phys.isGk && p.gkMode === 'DIVING') vMax = Math.min(5.6, Math.max(vMax, 5.2));
   if (p.phys.isGk && p.gkMode === 'RECOVERING') vMax *= 0.35;
   if (p.inLowEnergyRecovery && ((!isCarryingBall && (!isEmergency || p.energy / p.phys.eMax < 0.04)) || p.energy / p.phys.eMax < 0.015)) {
-    vMax = Math.min(vMax, p.phys.baseSpeed * 0.35);
+    // Active primary presser closing down a corner/nearby carrier keeps enough legs to avoid standoff freeze
+    const floorMul = p.isPrimaryPresser && isEmergency ? 0.62 : 0.35;
+    vMax = Math.min(vMax, p.phys.baseSpeed * floorMul);
   }
 
   let desSpeed = Math.hypot(desiredWorldVx, desiredWorldVy);
@@ -238,7 +246,7 @@ export function stepPlayerMovement(
     let diff = targetHeading - p.heading;
     while (diff > Math.PI) diff -= 2 * Math.PI;
     while (diff < -Math.PI) diff += 2 * Math.PI;
-    const maxTurn = p.phys.omegaMax * DT;
+    const maxTurn = p.phys.omegaMax * DT * (currentTick < p.wrongFootedUntil ? 0.45 : 1.0);
     p.heading += clamp(diff, -maxTurn, maxTurn);
     while (p.heading > Math.PI) p.heading -= 2 * Math.PI;
     while (p.heading < -Math.PI) p.heading += 2 * Math.PI;
@@ -626,6 +634,9 @@ export function triggerRestart(
     state.players[i].pendingPass = null;
     state.players[i].commitment = null;
     state.players[i].shieldActive = false;
+    state.players[i].wallPassState = null;
+    state.players[i].carrierHoldTicks = 0;
+    state.players[i].carrierStallTicks = 0;
   }
 }
 
@@ -795,7 +806,7 @@ export function stepBallAndPhysicsEvents(state: MatchState): void {
         for (let i = 0; i < state.players.length; i++) {
           const def = state.players[i];
           if (def.team === carrier.team) continue;
-          if (state.tick < def.tackleCooldownUntil || state.tick < def.staggerUntil) continue;
+          if (state.tick < def.tackleCooldownUntil || state.tick < def.staggerUntil || state.tick < def.wrongFootedUntil) continue;
           const d = dist2(def.x, def.y, carrier.x, carrier.y);
           if (d >= bestDist) continue;
           // Must face toward ball within 75 degrees
@@ -846,6 +857,9 @@ export function stepBallAndPhysicsEvents(state: MatchState): void {
             carrier.shieldActive = false;
             carrier.pendingPass = null;
             carrier.commitment = null;
+            carrier.wallPassState = null;
+            carrier.carrierHoldTicks = 0;
+            carrier.carrierStallTicks = 0;
 
             def.interceptions++;
             def.newOwnerProtectUntil = state.tick + 8;
@@ -1169,6 +1183,298 @@ function handleBallContact(state: MatchState, p: PlayerRuntime, vIn: number): vo
     pos.flightId++;
     p.recaptureLockUntil = state.tick + 8;
   }
+}
+
+export function getPlayerSkill(player: Player, key: 'dribbleBeat' | 'wallPass'): number {
+  return clamp(player.skills?.[key] ?? 0.35, 0, 1);
+}
+
+/**
+ * Finds the nearest opponent outfielder blocking the carrier in [minDist, maxDist] ahead toward opponent goal.
+ */
+export function findFrontalBlocker(
+  carrier: PlayerRuntime,
+  allPlayers: readonly PlayerRuntime[],
+  minDist = 1.3,
+  maxDist = 4.2
+): PlayerRuntime | null {
+  const [ax, ay] = toTeamLocal(carrier.team, carrier.x, carrier.y);
+  let best: PlayerRuntime | null = null;
+  let bestD = maxDist;
+  for (let i = 0; i < allPlayers.length; i++) {
+    const o = allPlayers[i];
+    if (o.team === carrier.team || o.phys.isGk) continue;
+    const d = dist2(carrier.x, carrier.y, o.x, o.y);
+    if (d < minDist || d > bestD) continue;
+    const [ox, oy] = toTeamLocal(carrier.team, o.x, o.y);
+    // Ahead toward goal or squarely obstructing cut-inside lane
+    if (ox >= ax - 0.15 && Math.abs(oy - ay) <= 3.0) {
+      bestD = d;
+      best = o;
+    }
+  }
+  return best;
+}
+
+/**
+ * Computes the open flank cut-target around a frontal blocker in world coordinates.
+ */
+export function computeBeatCutTarget(
+  carrier: PlayerRuntime,
+  blocker: PlayerRuntime,
+  allPlayers: readonly PlayerRuntime[]
+): { targetX: number; targetY: number; flankSign: 1 | -1 } {
+  const [ax, ay] = toTeamLocal(carrier.team, carrier.x, carrier.y);
+  const [bx, by] = toTeamLocal(carrier.team, blocker.x, blocker.y);
+
+  const candPosLy = clamp(by + 2.3, -9.8, 9.8);
+  const candNegLy = clamp(by - 2.3, -9.8, 9.8);
+  const tgtLx = clamp(Math.max(ax + 3.2, bx + 2.2), -16.5, 17.5);
+
+  const scoreFlank = (ly: number): number => {
+    const [wx, wy] = fromTeamLocal(carrier.team, tgtLx, ly);
+    const marginWall = PITCH_HALF_W - Math.abs(ly);
+    let minOpp = 10;
+    for (let i = 0; i < allPlayers.length; i++) {
+      const o = allPlayers[i];
+      if (o.team === carrier.team || o.slotIndex === blocker.slotIndex) continue;
+      minOpp = Math.min(minOpp, dist2(wx, wy, o.x, o.y));
+    }
+    const centerBias = -Math.abs(ly) * 0.15;
+    return Math.min(marginWall, 4.0) * 0.9 + Math.min(minOpp, 6.0) * 0.7 + centerBias;
+  };
+
+  const flankSign: 1 | -1 = scoreFlank(candPosLy) >= scoreFlank(candNegLy) ? 1 : -1;
+  const chosenLy = flankSign > 0 ? candPosLy : candNegLy;
+  const [targetX, targetY] = fromTeamLocal(carrier.team, tgtLx, chosenLy);
+  return { targetX, targetY, flankSign };
+}
+
+/**
+ * Executes a real 1v1 feint-and-burst dribble contest against a frontal blocker.
+ * Success: carrier gets 1.12x burst for 0.45s (27 ticks), defender wrong-footed for 0.47s (28 ticks), emits DRIBBLE_BEAT.
+ * Failure: defender cleanly intercepts/tackles the ball, emits TACKLE.
+ */
+export function attemptDribbleBeat(
+  state: MatchState,
+  carrier: PlayerRuntime,
+  blocker: PlayerRuntime
+): boolean {
+  if (state.possession.ownerId !== carrier.player.id) return false;
+  if (state.tick < carrier.beatCooldownUntil) return false;
+  if (state.tick < blocker.wrongFootedUntil || state.tick < blocker.staggerUntil) return false;
+
+  carrier.beatCooldownUntil = state.tick + 75;
+  carrier.dribbleBeatsAttempted++;
+
+  const dribbleBeat = getPlayerSkill(carrier.player, 'dribbleBeat');
+  const attScore =
+    0.40 * carrier.phys.agilityHat +
+    0.35 * carrier.phys.controlHat +
+    0.25 * dribbleBeat;
+  const defendHat = 0.55 * blocker.phys.powerHat + 0.45 * blocker.phys.controlHat;
+  const defScore = 0.55 * defendHat + 0.45 * blocker.phys.agilityHat;
+
+  const pBeat = sigmoid(3.2 * (attScore - defScore) + 0.30);
+  const uRoll = hashToUnitFloat({
+    matchSeed: state.seed,
+    tick: state.tick,
+    actorSlot: carrier.slotIndex,
+    targetSlot: blocker.slotIndex,
+    eventType: RandomEventType.DRIBBLE_BEAT,
+    drawIndex: 0,
+  });
+
+  if (uRoll < pBeat) {
+    const { targetX, targetY } = computeBeatCutTarget(carrier, blocker, state.players);
+    const dx = targetX - carrier.x;
+    const dy = targetY - carrier.y;
+    const d = Math.hypot(dx, dy) || 1;
+
+    carrier.dribbleBeatsWon++;
+    carrier.dribbleBurstUntil = state.tick + 27; // 0.45s at 1.12x speed
+    carrier.dribbleBurstDirX = dx / d;
+    carrier.dribbleBurstDirY = dy / d;
+    carrier.newOwnerProtectUntil = Math.max(carrier.newOwnerProtectUntil, state.tick + 16);
+    carrier.carrierStallTicks = 0;
+
+    blocker.wrongFootedUntil = state.tick + 28; // 0.47s reduced speed & turn rate
+    blocker.tackleCooldownUntil = Math.max(blocker.tackleCooldownUntil, state.tick + 28);
+
+    state.events.push({
+      tick: state.tick,
+      activeTick: state.activeTick,
+      type: 'DRIBBLE_BEAT',
+      team: carrier.team,
+      actorId: carrier.player.id,
+      targetId: blocker.player.id,
+      detail: '变向过人',
+    });
+    return true;
+  } else {
+    // Clean tackle win by the defender (real risk-reward!)
+    const pos = state.possession;
+    carrier.turnovers++;
+    carrier.stumbleUntil = state.tick + scaleCooldownTicks(18, carrier, state.config.stamina.enabled);
+    carrier.vx *= 0.4;
+    carrier.vy *= 0.4;
+    carrier.shieldActive = false;
+    carrier.pendingPass = null;
+    carrier.commitment = null;
+    carrier.wallPassState = null;
+    carrier.carrierHoldTicks = 0;
+    carrier.carrierStallTicks = 0;
+
+    blocker.interceptions++;
+    blocker.newOwnerProtectUntil = state.tick + 8;
+    blocker.commitment = null;
+
+    pos.ownerId = blocker.player.id;
+    pos.controllingTeam = blocker.team;
+    pos.lastTouchTeam = blocker.team;
+    pos.lastTouchPlayerId = blocker.player.id;
+    pos.intendedReceiverId = null;
+    pos.flightId++;
+
+    state.events.push({
+      tick: state.tick,
+      activeTick: state.activeTick,
+      type: 'TACKLE',
+      team: blocker.team,
+      actorId: blocker.player.id,
+      targetId: carrier.player.id,
+      detail: '断球成功',
+    });
+    return false;
+  }
+}
+
+/**
+ * Initiates a 1-2 Give-and-Go (Wall Pass): Pass 1 to wallMate + passer sprints past blocker.
+ */
+export function initiateWallPass(
+  state: MatchState,
+  passer: PlayerRuntime,
+  wallMate: PlayerRuntime,
+  passSpeed: number,
+  runTargetX: number,
+  runTargetY: number
+): void {
+  executeKick(state, passer, wallMate.x, wallMate.y, passSpeed, wallMate.slotIndex, false, true);
+  const expiresAtTick = state.tick + 84; // 1.4s give-and-go window
+  passer.wallPassState = {
+    role: 'PASSER',
+    partnerSlot: wallMate.slotIndex,
+    expiresAtTick,
+    runTargetX,
+    runTargetY,
+  };
+  wallMate.wallPassState = {
+    role: 'WALL',
+    partnerSlot: passer.slotIndex,
+    expiresAtTick,
+    runTargetX,
+    runTargetY,
+  };
+  passer.commitment = null;
+  passer.carrierHoldTicks = 0;
+  passer.carrierStallTicks = 0;
+}
+
+/**
+ * Executes Pass 2 (one-touch return through-ball) when the wall teammate receives the ball.
+ */
+export function tryExecuteWallPassReturn(state: MatchState, wallMate: PlayerRuntime): boolean {
+  const ws = wallMate.wallPassState;
+  if (!ws || ws.role !== 'WALL') return false;
+  if (state.tick > ws.expiresAtTick) {
+    wallMate.wallPassState = null;
+    return false;
+  }
+  if (state.possession.ownerId !== wallMate.player.id) return false;
+
+  const origPasser = state.players[ws.partnerSlot];
+  if (!origPasser || origPasser.team !== wallMate.team || origPasser.phys.isGk) {
+    wallMate.wallPassState = null;
+    return false;
+  }
+
+  const oppPlayers = state.players.filter((o) => o.team !== wallMate.team);
+  const chem = getPairChem(state.pairChemistry, wallMate.player.id, origPasser.player.id);
+  const wallSkill = 0.5 * getPlayerSkill(origPasser.player, 'wallPass') + 0.5 * getPlayerSkill(wallMate.player, 'wallPass');
+
+  // Aim into origPasser's stride (blend current motion with planned runTarget behind defender)
+  const leadDx = ws.runTargetX - origPasser.x;
+  const leadDy = ws.runTargetY - origPasser.y;
+  const leadD = Math.hypot(leadDx, leadDy);
+  const estVx = leadD > 0.5 ? (leadDx / leadD) * origPasser.phys.baseSpeed * 0.85 : origPasser.vx;
+  const estVy = leadD > 0.5 ? (leadDy / leadD) * origPasser.phys.baseSpeed * 0.85 : origPasser.vy;
+
+  const leadPlan = solvePassLead(
+    state.ball.x,
+    state.ball.y,
+    origPasser,
+    estVx,
+    estVy,
+    wallMate.phys.kickMax,
+    state.config.stamina.enabled,
+    state.tick,
+    5.2
+  );
+  const fallbackFeet = !leadPlan
+    ? solvePassFeet(state.ball.x, state.ball.y, ws.runTargetX, ws.runTargetY, wallMate.phys.kickMax, 5.2)
+    : null;
+
+  const tx = leadPlan ? leadPlan.targetX : ws.runTargetX;
+  const ty = leadPlan ? leadPlan.targetY : ws.runTargetY;
+  const v0 = leadPlan ? leadPlan.v0 : (fallbackFeet ? fallbackFeet.v0 : 0);
+
+  if (v0 <= 0) {
+    wallMate.wallPassState = null;
+    origPasser.wallPassState = null;
+    return false;
+  }
+
+  const margin = computeTrajectoryInterceptMargin(
+    state.ball.x,
+    state.ball.y,
+    tx,
+    ty,
+    v0,
+    oppPlayers,
+    state.config.stamina.enabled,
+    state.tick
+  );
+
+  // Higher wallPass skill & pairChemistry tolerate tighter passing windows
+  const minAllowedMargin = -0.18 - 0.25 * wallSkill - 0.15 * chem;
+  if (margin < minAllowedMargin) {
+    wallMate.wallPassState = null;
+    origPasser.wallPassState = null;
+    return false;
+  }
+
+  // Fire one-touch return through-ball!
+  executeKick(state, wallMate, tx, ty, v0, origPasser.slotIndex, false, true);
+  origPasser.forcedAction = 'RECEIVE';
+  origPasser.forcedTargetX = tx;
+  origPasser.forcedTargetY = ty;
+  origPasser.wallPassesCompleted++;
+
+  wallMate.wallPassState = null;
+  origPasser.wallPassState = null;
+  wallMate.commitment = null;
+
+  state.events.push({
+    tick: state.tick,
+    activeTick: state.activeTick,
+    type: 'WALL_PASS',
+    team: origPasser.team,
+    actorId: origPasser.player.id,
+    targetId: wallMate.player.id,
+    detail: '撞墙二过一',
+  });
+  return true;
 }
 
 export function applyDirectControlToPlayer(

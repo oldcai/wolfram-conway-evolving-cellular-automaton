@@ -33,6 +33,7 @@ import {
   deriveClubMonogram,
   generateAcademyRescuePlayer,
   generateDoubleRoundRobinSchedule,
+  getDefaultSkillsForPlayer,
   getPlayerOverall,
 } from './generator';
 import {
@@ -125,8 +126,8 @@ function cloneFullState(state: ClubSeasonState): ClubSeasonState {
     trainingSettledWeek: state.trainingSettledWeek ?? null,
     roster: state.roster.map((p) =>
       p.position === 'GK'
-        ? { ...p, stats: { ...p.stats }, potentialCap: { ...p.potentialCap } }
-        : { ...p, stats: { ...p.stats }, potentialCap: { ...p.potentialCap }, style: { ...p.style } }
+        ? { ...p, stats: { ...p.stats }, potentialCap: { ...p.potentialCap }, skills: p.skills ? { ...p.skills } : undefined }
+        : { ...p, stats: { ...p.stats }, potentialCap: { ...p.potentialCap }, style: { ...p.style }, skills: p.skills ? { ...p.skills } : undefined }
     ),
     activeTactics: {
       formation: state.activeTactics.formation,
@@ -370,6 +371,34 @@ export function getRivalMentality(formation: FormationId): MentalityId {
 export function setDefaultMentality(state: ClubSeasonState, mentality: MentalityId): ClubSeasonState {
   const next = cloneFullState(state);
   next.defaultMentality = mentality;
+  return next;
+}
+
+/**
+ * Updates the club's default formation (remapping current starters cleanly to the new roles)
+ * AND syncs trainingPlan.teamFormation so 阵容战术 and 全队合练场 stay linked.
+ */
+export function setDefaultFormation(state: ClubSeasonState, formation: FormationId): ClubSeasonState {
+  const next = cloneFullState(state);
+  const currentStarters = getActiveStarters(next);
+  const tpl = FORMATION_TEMPLATES[formation];
+  const lineup: Record<string, PlayerId> = {};
+
+  const gk = currentStarters.find((p) => p.position === 'GK') ?? next.roster.find((p) => p.position === 'GK');
+  if (gk) lineup['GK'] = gk.id;
+
+  const outfieldStarters = currentStarters.filter((p) => p.position === 'OUTFIELD');
+  const outfieldRoles = tpl.roles.filter((r) => r !== 'GK');
+  for (let i = 0; i < outfieldRoles.length; i++) {
+    if (outfieldStarters[i]) lineup[outfieldRoles[i]] = outfieldStarters[i].id;
+  }
+
+  next.activeTactics = {
+    formation,
+    lineup,
+  } as FormationSelection;
+  next.trainingPlan.teamFormation = formation;
+  repairLineupAndBench(next);
   return next;
 }
 
@@ -1031,8 +1060,33 @@ export function deserializeSeasonState(json: string): ClubSeasonState {
       }
     : createDefaultTrainingPlan(parsed.roster, parsed.activeTactics.formation, null);
 
+function ensurePlayerSkills(player: Player): Player {
+  const s = player.skills;
+  if (s && Number.isFinite(s.dribbleBeat) && Number.isFinite(s.wallPass)) {
+    return {
+      ...player,
+      skills: {
+        dribbleBeat: clamp(s.dribbleBeat, 0, 1),
+        wallPass: clamp(s.wallPass, 0, 1),
+      },
+    };
+  }
+  return {
+    ...player,
+    skills: getDefaultSkillsForPlayer(player),
+  };
+}
+
   const state: ClubSeasonState = {
     ...(parsed as ClubSeasonState),
+    roster: parsed.roster.map(ensurePlayerSkills),
+    aiClubs: Array.isArray(parsed.aiClubs)
+      ? parsed.aiClubs.map((c) => ({ ...c, roster: c.roster.map(ensurePlayerSkills) }))
+      : [],
+    market: {
+      ...parsed.market,
+      listings: Array.isArray(parsed.market.listings) ? parsed.market.listings.map(ensurePlayerSkills) : [],
+    },
     settledWeeks,
     bailoutsUsedThisSeason: typeof parsed.bailoutsUsedThisSeason === 'number' ? parsed.bailoutsUsedThisSeason : 0,
     clubMonogram:

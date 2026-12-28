@@ -1018,9 +1018,122 @@ body {
 .spatial-board {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-height: 0;
   min-width: 0;
+}
+
+/* Sleek 1-Line Tactics → Training Linkage Strip */
+.tactics-rec-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  background: linear-gradient(90deg, rgba(234, 179, 72, 0.10), rgba(19, 29, 23, 0.92) 55%);
+  border: 1px solid rgba(234, 179, 72, 0.32);
+  flex-shrink: 0;
+}
+
+.tactics-rec-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tactics-rec-badge {
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 4px;
+  background: var(--gold-dim);
+  border: 1px solid rgba(234, 179, 72, 0.48);
+  color: var(--gold);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tactics-rec-text {
+  font-size: 12px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rec-zone-pill {
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--gold-dim);
+  border: 1px solid rgba(234, 179, 72, 0.55);
+  color: var(--gold);
+  font-size: 10.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.station-card.is-recommended-zone {
+  border-color: rgba(234, 179, 72, 0.42);
+}
+
+.skill-micro-pill {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 10px;
+  background: rgba(40, 184, 107, 0.14);
+  border: 1px solid rgba(52, 211, 126, 0.45);
+  color: var(--accent-bright);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.skill-pills-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.skill-level-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 21px;
+  padding: 0 8px;
+  border-radius: 5px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  font-size: 11px;
+  color: var(--ink-sec);
+  white-space: nowrap;
+}
+
+.skill-level-pill strong {
+  color: var(--accent-bright);
+  font-weight: 700;
+}
+
+/* Match Timeline Highlight for Dribble-Beat & Wall-Pass */
+.timeline-item--skill .timeline-min {
+  color: var(--gold);
+}
+
+.timeline-item--skill {
+  background: rgba(234, 179, 72, 0.06);
+  border-radius: 6px;
+  padding-left: 4px;
+  padding-right: 4px;
 }
 
 .station-card {
@@ -2968,10 +3081,12 @@ body {
 .view-squad,
 .view-league {
   display: grid;
-  grid-template-columns: 1fr 400px;
+  grid-template-columns: 1fr 392px;
   gap: 16px;
   height: calc(100vh - 100px);
-  min-height: 700px;
+  max-height: calc(100vh - 100px);
+  min-height: 0;
+  overflow: hidden;
 }
 
 .view-market {
@@ -3520,11 +3635,96 @@ body {
 
 .squad-board-mount {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 14px 18px;
+  padding: 12px 16px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 11px;
+}
+
+/* Interactive 5v5 Visual Tactical Formation Pitch */
+.squad-pitch-wrap {
+  position: relative;
+  width: 100%;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background: #123724;
+  flex-shrink: 0;
+}
+
+.squad-pitch-svg {
+  display: block;
+  width: 100%;
+  height: 318px;
+}
+
+.squad-pitch-token {
+  cursor: pointer;
+}
+
+.squad-pitch-token:hover .squad-token-ring {
+  stroke: #FFF3D1;
+  stroke-width: 2.8;
+}
+
+.squad-bench-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.squad-bench-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  cursor: pointer;
+  transition: border-color var(--t-fast), background var(--t-fast);
+}
+
+.squad-bench-card .roster-archetype {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.squad-bench-card .stamina-bar {
+  width: 44px;
+}
+
+.squad-bench-card:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hi);
+}
+
+.squad-bench-card.is-selected {
+  background: var(--row-sel);
+  border-color: var(--gold);
+}
+
+.squad-kickoff-footer {
+  padding: 10px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex-shrink: 0;
+  background: var(--panel);
+}
+
+.squad-sync-note {
+  font-size: 11.5px;
+  color: var(--ink-sec);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .squad-grid {
@@ -3849,7 +4049,31 @@ body {
     padding: 8px 10px;
   }
   .pair-canvas-box {
-    min-height: 150px;
+    min-height: 142px;
+  }
+  .tactics-rec-bar {
+    padding: 5px 10px;
+  }
+  .tactics-rec-text {
+    font-size: 11.5px;
+  }
+  .squad-pitch-svg {
+    height: 266px;
+  }
+  .view-squad,
+  .view-league {
+    grid-template-columns: 1fr 346px;
+    gap: 12px;
+  }
+  .squad-mentality-desc {
+    display: none;
+  }
+  .squad-inspector-mount {
+    padding: 10px 14px;
+    gap: 8px;
+  }
+  .squad-kickoff-footer {
+    padding: 8px 14px 10px;
   }
   .inspector-player-head {
     padding: 8px 12px;

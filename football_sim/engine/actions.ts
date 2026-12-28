@@ -19,7 +19,14 @@ import {
   solvePassLead,
   solveShot,
 } from './ball';
-import { computeCarrierPressure, fromTeamLocal, toTeamLocal } from './physics';
+import {
+  computeBeatCutTarget,
+  computeCarrierPressure,
+  findFrontalBlocker,
+  fromTeamLocal,
+  getPlayerSkill,
+  toTeamLocal,
+} from './physics';
 import { RandomEventType, hashToGaussian2D } from './prng';
 import { computeGkBasePosition, getCoverMaxLocalX } from './tactics';
 import {
@@ -207,19 +214,38 @@ function generateOutfieldOnBall(ctx: DecisionContext): CandidateAction[] {
     });
   }
 
-  // 2) PassFeet & PassLead to teammates
+  // 2) PassFeet, PassLead & 1-2 WallPass to teammates
+  const inDeepCornerByline = ballLx > 13.5 && Math.abs(ballLy) > 5.5;
+  const isStalledOrCorner =
+    actor.carrierStallTicks > 60 || (Math.abs(ballLx) > 14.5 && Math.abs(ballLy) > 7.5);
+  const frontalBlocker = findFrontalBlocker(actor, ctx.allPlayers, 1.3, 5.2);
+  const [actorLxCur, actorLyCur] = toTeamLocal(team, actor.x, actor.y);
+  const actorWallSkill = getPlayerSkill(actor.player, 'wallPass');
+
   for (let i = 0; i < ownPlayers.length; i++) {
     const mate = ownPlayers[i];
     if (mate.slotIndex === actor.slotIndex) continue;
-    if (mate.phys.isGk && pressure < 0.35 && ballLx > -6.0) continue;
+    if (mate.phys.isGk && pressure < 0.35 && ballLx > -6.0 && !isStalledOrCorner) continue;
 
     const chem = getPairChem(ctx.pairChemistry, actor.player.id, mate.player.id);
 
     // PassFeet
     const feetPlan = solvePassFeet(ctx.ball.x, ctx.ball.y, mate.x, mate.y, actor.phys.kickMax, 4.8);
     if (feetPlan) {
-      const [mateLx] = toTeamLocal(team, mate.x, mate.y);
-      const ballProg = clamp((mateLx - ballLx) / 20.0, -1, 1);
+      const [mateLx, mateLy] = toTeamLocal(team, mate.x, mate.y);
+      let ballProg = clamp((mateLx - ballLx) / 20.0, -1, 1);
+
+      // Cutback Pass Value: from deep byline/corner into central shooting zone is positive chance creation!
+      const isCentralCutback =
+        inDeepCornerByline && !mate.phys.isGk && mateLx >= 8.0 && mateLx <= 17.5 && Math.abs(mateLy) < 6.0;
+      if (isCentralCutback) {
+        const centralQuality = 1.0 - Math.abs(mateLy) / 6.0;
+        ballProg = Math.max(ballProg, clamp(0.45 + 0.40 * centralQuality, 0.45, 0.85));
+      } else if (isStalledOrCorner && !mate.phys.isGk && Math.abs(mateLy) < Math.abs(ballLy) - 1.0) {
+        // Escape pass out of a corner/touchline stall gets positive relief progress
+        ballProg = Math.max(ballProg, 0.30);
+      }
+
       const margin = computeTrajectoryInterceptMargin(
         ctx.ball.x,
         ctx.ball.y,
@@ -233,6 +259,7 @@ function generateOutfieldOnBall(ctx: DecisionContext): CandidateAction[] {
       const recSpace = clamp(minOppDistAtPoint(mate.x, mate.y, oppPlayers) / 7.0, 0, 1);
       const coverFrac = ownOutfieldBehindTarget(mate.x, ownPlayers, team);
       const feas = clamp(execFeasKick * (0.7 + 0.3 * mate.phys.controlHat), 0, 1);
+      const cutbackBonus = isCentralCutback ? 0.55 : (isStalledOrCorner && !mate.phys.isGk ? 0.35 : 0);
 
       candidates.push({
         actionKey: `PassFeet:${mate.slotIndex}`,
@@ -244,8 +271,48 @@ function generateOutfieldOnBall(ctx: DecisionContext): CandidateAction[] {
         plannedKickSpeed: feetPlan.v0,
         plannedTravelTime: feetPlan.travelTime,
         ballProgress: ballProg,
+        skillBonus: cutbackBonus,
         features: [ballProg, clamp(margin / 1.5, -1, 1), recSpace, feas, coverFrac, chem],
       });
+
+      // 1-2 WallPass candidate when a frontal defender blocks carrier & open outfield wall-mate is within 3.5..10.5m
+      const distToMate = dist2(actor.x, actor.y, mate.x, mate.y);
+      if (
+        frontalBlocker &&
+        !mate.phys.isGk &&
+        distToMate >= 3.5 &&
+        distToMate <= 10.5 &&
+        margin > -0.15 &&
+        actorLxCur < 15.5
+      ) {
+        const [blkLx, blkLy] = toTeamLocal(team, frontalBlocker.x, frontalBlocker.y);
+        const cutSign = actorLyCur >= blkLy ? 1 : -1;
+        const runLx = clamp(Math.max(actorLxCur + 4.8, blkLx + 3.6), -14.0, 17.5);
+        const runLy = clamp(actorLyCur + cutSign * 1.4, -9.5, 9.5);
+        const [runWorldX, runWorldY] = fromTeamLocal(team, runLx, runLy);
+        const runSpace = clamp(minOppDistAtPoint(runWorldX, runWorldY, oppPlayers) / 7.0, 0, 1);
+        const mateWallSkill = getPlayerSkill(mate.player, 'wallPass');
+        const combinedWall = 0.6 * actorWallSkill + 0.4 * mateWallSkill;
+        const wallProg = clamp((runLx - ballLx) / 20.0, 0.15, 1.0);
+        const wallBonus = 0.25 + 0.95 * combinedWall + 0.45 * chem + 0.25 * runSpace;
+
+        candidates.push({
+          actionKey: `WallPass:${mate.slotIndex}`,
+          type: 'PassFeet',
+          phase: 'ON_BALL',
+          targetX: mate.x,
+          targetY: mate.y,
+          targetSlot: mate.slotIndex,
+          plannedKickSpeed: Math.min(actor.phys.kickMax, feetPlan.v0 * 1.08),
+          plannedTravelTime: feetPlan.travelTime,
+          ballProgress: wallProg,
+          isWallPassInit: true,
+          wallRunTargetX: runWorldX,
+          wallRunTargetY: runWorldY,
+          skillBonus: wallBonus,
+          features: [wallProg, clamp(margin / 1.5, -1, 1), Math.max(recSpace, runSpace), feas, coverFrac, chem],
+        });
+      }
     }
 
     // PassLead (outfield teammates only, using pair-chemistry velocity estimation)
@@ -276,8 +343,13 @@ function generateOutfieldOnBall(ctx: DecisionContext): CandidateAction[] {
           4.8
         );
         if (leadPlan) {
-          const [tLx] = toTeamLocal(team, leadPlan.targetX, leadPlan.targetY);
-          const ballProg = clamp((tLx - ballLx) / 20.0, -1, 1);
+          const [tLx, tLy] = toTeamLocal(team, leadPlan.targetX, leadPlan.targetY);
+          let ballProg = clamp((tLx - ballLx) / 20.0, -1, 1);
+          const isLeadCutback =
+            inDeepCornerByline && tLx >= 8.0 && tLx <= 17.5 && Math.abs(tLy) < 6.0;
+          if (isLeadCutback) {
+            ballProg = Math.max(ballProg, clamp(0.45 + 0.40 * (1.0 - Math.abs(tLy) / 6.0), 0.45, 0.85));
+          }
           const margin = computeTrajectoryInterceptMargin(
             ctx.ball.x,
             ctx.ball.y,
@@ -302,6 +374,7 @@ function generateOutfieldOnBall(ctx: DecisionContext): CandidateAction[] {
             plannedKickSpeed: leadPlan.v0,
             plannedTravelTime: leadPlan.travelTime,
             ballProgress: ballProg,
+            skillBonus: isLeadCutback ? 0.55 : 0,
             features: [ballProg, clamp(margin / 1.5, -1, 1), recSpace, feas, coverFrac, chem],
           });
         }
@@ -309,7 +382,7 @@ function generateOutfieldOnBall(ctx: DecisionContext): CandidateAction[] {
     }
   }
 
-  // 3) Dribble (goal-directed, cut-inside, flank — clamped away from corner dead-ends!)
+  // 3) Dribble (goal-directed, cut-inside, flank — plus corner escape & 1v1 BeatDefender!)
   const [actorLx, actorLy] = toTeamLocal(team, actor.x, actor.y);
   const toGoalDx = PITCH_HALF_L - actorLx;
   const toGoalDy = -actorLy;
@@ -319,15 +392,25 @@ function generateOutfieldOnBall(ctx: DecisionContext): CandidateAction[] {
   const cutInSign = actorLy >= 0 ? -1 : 1;
 
   const dribbleDirs = [
-    { key: 'Dribble:fwd', dx: gUx * 4.8, dy: gUy * 4.8 },
-    { key: 'Dribble:left', dx: 3.4, dy: cutInSign * 3.4 },
-    { key: 'Dribble:right', dx: 3.2, dy: -cutInSign * 2.6 },
+    { key: 'Dribble:fwd', dx: gUx * 4.8, dy: gUy * 4.8, isEscape: false },
+    { key: 'Dribble:left', dx: 3.4, dy: cutInSign * 3.4, isEscape: false },
+    { key: 'Dribble:right', dx: 3.2, dy: -cutInSign * 2.6, isEscape: false },
   ];
+  if (isStalledOrCorner) {
+    // Explicit inward escape vector out of corner/byline dead-ends
+    const escapeDx = actorLx > 13.5 ? -3.0 : (actorLx < -13.5 ? 4.0 : 2.5);
+    const escapeDy = cutInSign * 4.8;
+    dribbleDirs.push({ key: 'Dribble:escape', dx: escapeDx, dy: escapeDy, isEscape: true });
+  }
+
   for (let i = 0; i < dribbleDirs.length; i++) {
     const dlx = clamp(actorLx + dribbleDirs[i].dx, -17.5, 17.5);
     const dly = clamp(actorLy + dribbleDirs[i].dy, -9.5, 9.5);
     const [tx, ty] = fromTeamLocal(team, dlx, dly);
-    const actorProg = clamp((dlx - actorLx) / 20.0, -1, 1);
+    let actorProg = clamp((dlx - actorLx) / 20.0, -1, 1);
+    if (dribbleDirs[i].isEscape) {
+      actorProg = Math.max(actorProg, 0.55);
+    }
     const destSpace = clamp(minOppDistAtPoint(tx, ty, oppPlayers) / 7.0, 0, 1);
 
     const selfEta = estimatePlayerETA(actor, tx, ty, ctx.staminaEnabled, ctx.tick, 0.3);
@@ -338,7 +421,6 @@ function generateOutfieldOnBall(ctx: DecisionContext): CandidateAction[] {
       if (e < oppEtaMin) oppEtaMin = e;
     }
     const closingMargin = clamp((oppEtaMin - selfEta) / 1.5, -1, 1);
-    // Goal-line/corner avoidance: anchor deviation pulls away from deep dead corners
     const anchorDev = clamp(dist2(tx, ty, actor.anchorX, actor.anchorY) / 15.0, 0, 1);
     const pressureExp = clamp(pressure * 0.65, 0, 1);
 
@@ -349,19 +431,51 @@ function generateOutfieldOnBall(ctx: DecisionContext): CandidateAction[] {
       targetX: tx,
       targetY: ty,
       actorProgress: actorProg,
+      skillBonus: dribbleDirs[i].isEscape ? 0.55 : 0,
       features: [actorProg, destSpace, closingMargin, anchorDev, pressureExp],
     });
   }
 
-  // 4) ShieldBall (reference action: bias = 0, 1 weight on pressureExposure)
-  candidates.push({
-    actionKey: 'ShieldBall',
-    type: 'ShieldBall',
-    phase: 'ON_BALL',
-    targetX: actor.x,
-    targetY: actor.y,
-    features: [clamp(pressure * 0.85, 0, 1)],
-  });
+  // 3b) 1v1 BeatDefender (`变向过人`) candidate when facing a frontal blocker in [1.3, 4.2]m
+  const beatBlocker = findFrontalBlocker(actor, ctx.allPlayers, 1.3, 4.2);
+  if (beatBlocker && ctx.tick >= actor.beatCooldownUntil && ctx.tick >= beatBlocker.wrongFootedUntil) {
+    const { targetX: btx, targetY: bty } = computeBeatCutTarget(actor, beatBlocker, ctx.allPlayers);
+    const [bLx] = toTeamLocal(team, btx, bty);
+    const beatProg = clamp((bLx - actorLx) / 20.0, 0.12, 1.0);
+    const otherOpps = oppPlayers.filter((o) => o.slotIndex !== beatBlocker.slotIndex);
+    const spaceBehind = clamp(minOppDistAtPoint(btx, bty, otherOpps) / 7.0, 0, 1);
+    const dribbleBeat = getPlayerSkill(actor.player, 'dribbleBeat');
+    const attScore = 0.40 * actor.phys.agilityHat + 0.35 * actor.phys.controlHat + 0.25 * dribbleBeat;
+    const defHat = 0.55 * beatBlocker.phys.powerHat + 0.45 * beatBlocker.phys.controlHat;
+    const defScore = 0.55 * defHat + 0.45 * beatBlocker.phys.agilityHat;
+    const skillEdge = attScore - defScore;
+    const beatBonus = 0.20 + 1.15 * dribbleBeat + 0.75 * skillEdge;
+
+    candidates.push({
+      actionKey: `Dribble:beat:${beatBlocker.slotIndex}`,
+      type: 'Dribble',
+      phase: 'ON_BALL',
+      targetX: btx,
+      targetY: bty,
+      targetSlot: beatBlocker.slotIndex,
+      actorProgress: beatProg,
+      isBeatDefender: true,
+      skillBonus: beatBonus,
+      features: [beatProg, spaceBehind, clamp(skillEdge * 2.0 + 0.35, -1, 1), 0.0, clamp(pressure * 0.35, 0, 1)],
+    });
+  }
+
+  // 4) ShieldBall — banned when uncontested (pressure < 0.25), held too long (> 75 ticks / 1.25s), or stalled!
+  if (pressure >= 0.25 && actor.carrierHoldTicks <= 75 && actor.carrierStallTicks <= 45) {
+    candidates.push({
+      actionKey: 'ShieldBall',
+      type: 'ShieldBall',
+      phase: 'ON_BALL',
+      targetX: actor.x,
+      targetY: actor.y,
+      features: [clamp(pressure * 0.85, 0, 1)],
+    });
+  }
 
   return candidates;
 }
@@ -478,12 +592,19 @@ function generateOutfieldDefending(ctx: DecisionContext): CandidateAction[] {
   // 1) Press (ONLY if allowed by Layer 1 joint K_press assignment)
   if (actor.pressAllowed && carrier) {
     const eta = estimatePlayerETA(actor, carrier.x, carrier.y, ctx.staminaEnabled, ctx.tick, 0.8);
-    const etaNorm = clamp(eta / 3.0, 0, 1);
+    const carrierSlow = carrier.carrierStallTicks >= 48 || Math.hypot(carrier.vx, carrier.vy) < 0.8;
+    const etaNorm = actor.isPrimaryPresser && carrierSlow
+      ? clamp(eta / 6.0, 0, 0.35)
+      : clamp(eta / 3.0, 0, 1);
     const toCarX = carrier.x - actor.x;
     const toCarY = carrier.y - actor.y;
     const d = Math.hypot(toCarX, toCarY) || 1;
     const align = clamp((Math.cos(actor.heading) * toCarX + Math.sin(actor.heading) * toCarY) / d, 0, 1);
-    const anchorDev = clamp(dist2(carrier.x, carrier.y, actor.anchorX, actor.anchorY) / 15.0, 0, 1);
+    // Waive anchorDev penalty on Press for isPrimaryPresser so no carrier can ever stand uncontested!
+    const anchorDev = actor.isPrimaryPresser
+      ? 0.0
+      : clamp(dist2(carrier.x, carrier.y, actor.anchorX, actor.anchorY) / 15.0, 0, 1);
+    const pressUrgencyBonus = actor.isPrimaryPresser ? (carrierSlow ? 1.15 : 0.45) : 0.0;
 
     candidates.push({
       actionKey: `Press:${carrier.slotIndex}`,
@@ -492,6 +613,7 @@ function generateOutfieldDefending(ctx: DecisionContext): CandidateAction[] {
       targetX: carrier.x,
       targetY: carrier.y,
       targetSlot: carrier.slotIndex,
+      skillBonus: pressUrgencyBonus,
       features: [etaNorm, align, anchorDev],
     });
   }

@@ -578,4 +578,209 @@ describe('Gate 0 — Engine Core Math, Determinism & State Machines', () => {
     expect(avgGoalsPerMatch).toBeGreaterThanOrEqual(2.0);
     expect(avgGoalsPerMatch).toBeLessThanOrEqual(6.0);
   });
+
+  test('P0 Corner/Byline Standoff Regression: carrier spawned at (18.5, 10.5) resolves within <= 180 ticks across ALL 4 species x ALL 3 mentalities', () => {
+    const speciesList: BrainSpeciesId[] = ['rule_utility', 'cmaes_linear', 'sparse_growth_rnn', 'nca_local_field'];
+    const mentalities: MentalityId[] = ['PARK_THE_BUS', 'BALANCED', 'ALL_OUT_ATTACK'];
+
+    for (const sp of speciesList) {
+      for (const m of mentalities) {
+        const sc = makeStandardScenario('1-2-1', '3-1', true, 600, sp, sp);
+        sc.homeMentality = m;
+        sc.awayMentality = m;
+        sc.customInit = (st) => {
+          // Place HOME carrier directly in the deep attacking corner (18.5, 10.5)
+          const carrier = st.players[2]; // LW
+          carrier.x = 18.5;
+          carrier.y = 10.5;
+          carrier.vx = 0;
+          carrier.vy = 0;
+          // Teammate in central cutback zone
+          st.players[4].x = 13.5;
+          st.players[4].y = 1.5;
+          st.players[3].x = 11.0;
+          st.players[3].y = -4.0;
+          st.players[1].x = 3.0;
+          st.players[1].y = 0.0;
+          st.players[0].x = -18.5;
+          st.players[0].y = 0.0;
+          // Away defenders nearby in their own defensive third
+          st.players[5].x = 18.5;
+          st.players[5].y = 0.0;
+          st.players[6].x = 15.0;
+          st.players[6].y = 6.5;
+          st.players[7].x = 14.5;
+          st.players[7].y = 1.0;
+          st.players[8].x = 13.5;
+          st.players[8].y = -4.0;
+          st.players[9].x = 5.0;
+          st.players[9].y = 0.0;
+
+          st.ball.x = 18.5;
+          st.ball.y = 10.5;
+          st.ball.vx = 0;
+          st.ball.vy = 0;
+          st.possession.phase = 'CONTROLLED';
+          st.possession.ownerId = carrier.player.id;
+          st.possession.controllingTeam = 'HOME';
+          st.possession.lastTouchTeam = 'HOME';
+          st.possession.lastTouchPlayerId = carrier.player.id;
+        };
+
+        const st = createMatchState(sc);
+        st.seed = 4201;
+        const brains = st.players.map((p, idx) => {
+          const b = createPlayerBrain(p.player.brainSpecies);
+          b.reset?.(st.seed, idx);
+          return b;
+        });
+
+        let resolved = false;
+        const carrierId = st.players[2].player.id;
+        for (let t = 0; t < 180; t++) {
+          stepMatchTick(st, brains);
+          const car = st.players[2];
+          // Check 1: passed, shot, or tackled (no longer holding ball)
+          if (st.possession.ownerId !== carrierId) {
+            resolved = true;
+            break;
+          }
+          // Check 2: carrier escaped away from corner (>= 3.0m)
+          if (Math.hypot(car.x - 18.5, car.y - 10.5) >= 3.0) {
+            resolved = true;
+            break;
+          }
+          // Check 3: any defender closed within < 1.8m
+          for (let d = 6; d <= 9; d++) {
+            if (Math.hypot(st.players[d].x - car.x, st.players[d].y - car.y) < 1.8) {
+              resolved = true;
+              break;
+            }
+          }
+          if (resolved) break;
+        }
+
+        expect(resolved).toBe(true);
+        expect(st.nanDetected).toBe(false);
+        expect(st.deadlockDetected).toBe(false);
+      }
+    }
+  });
+
+  test('Real 1v1 Dribble-Beat & 1-2 Wall-Pass skills measurably increase successful beats and 1-2 combinations', () => {
+    const runSkillBatch = (dribbleSkill: number, wallSkill: number, pairChem: number) => {
+      let beats = 0;
+      let wallPasses = 0;
+      let goals = 0;
+      const N = 12;
+      for (let s = 1; s <= N; s++) {
+        const sc = makeStandardScenario('2-1-1', '2-2', true, 7200, 'rule_utility', 'rule_utility');
+        for (const p of sc.homePlayers) {
+          if (p.position === 'OUTFIELD') {
+            p.skills = { dribbleBeat: dribbleSkill, wallPass: wallSkill };
+          }
+        }
+        sc.pairChemistry = {};
+        for (let i = 1; i < sc.homePlayers.length; i++) {
+          for (let j = i + 1; j < sc.homePlayers.length; j++) {
+            const a = sc.homePlayers[i].id;
+            const b = sc.homePlayers[j].id;
+            sc.pairChemistry[a < b ? `${a}|${b}` : `${b}|${a}`] = pairChem;
+          }
+        }
+        const res = runScenario(sc, 3100 + s);
+        expect(res.diagnostics.nanDetected).toBe(false);
+        expect(res.diagnostics.deadlockDetected).toBe(false);
+        goals += res.homeScore + res.awayScore;
+        for (const ev of res.events) {
+          if (ev.team === 'HOME' && ev.type === 'DRIBBLE_BEAT') beats++;
+          if (ev.team === 'HOME' && ev.type === 'WALL_PASS') wallPasses++;
+        }
+      }
+      return { beats, wallPasses, avgGoals: goals / N };
+    };
+
+    const lowBeat = runSkillBatch(0.05, 0.10, 0.1);
+    const highBeat = runSkillBatch(0.95, 0.10, 0.1);
+    expect(highBeat.beats).toBeGreaterThan(lowBeat.beats);
+    expect(highBeat.beats).toBeGreaterThanOrEqual(8);
+
+    const lowWall = runSkillBatch(0.10, 0.05, 0.0);
+    const highWall = runSkillBatch(0.10, 0.95, 0.85);
+    expect(highWall.wallPasses).toBeGreaterThan(lowWall.wallPasses);
+    expect(highWall.wallPasses).toBeGreaterThanOrEqual(6);
+  });
+
+  test('Live Screenshot Mirror Regression: AWAY carrier at (-18.2, -9.5) vs low-stamina (0.08) HOME sparse_growth_rnn presser + body-blocker resolves cleanly across all 4 carrier species', () => {
+    const carrierSpeciesList: BrainSpeciesId[] = ['rule_utility', 'cmaes_linear', 'sparse_growth_rnn', 'nca_local_field'];
+
+    for (const awaySp of carrierSpeciesList) {
+      const sc = makeStandardScenario('2-2', '1-2-1', true, 600, 'sparse_growth_rnn', awaySp);
+      sc.homeMentality = 'PARK_THE_BUS';
+      sc.awayMentality = 'BALANCED';
+      sc.customInit = (st) => {
+        // HOME team defending top-left corner (-18.2, -9.5)
+        st.players[0].x = -18.8; st.players[0].y = -1.2; // HOME GK
+        st.players[1].x = -15.0; st.players[1].y = -7.8; // #4 LD (sparse_growth_rnn) very low stamina!
+        st.players[1].energy = 0.08 * st.players[1].phys.eMax;
+        st.players[1].inLowEnergyRecovery = true;
+        st.players[2].x = -13.5; st.players[2].y = 1.5;
+        st.players[3].x = -8.0; st.players[3].y = -4.0;
+        st.players[4].x = -4.0; st.players[4].y = 2.0;
+
+        // AWAY team attacking HOME's top-left corner
+        st.players[5].x = 18.5; st.players[5].y = 0.0;   // AWAY GK
+        st.players[6].x = -4.0; st.players[6].y = 0.0;
+        st.players[7].x = -12.5; st.players[7].y = 2.0;
+        st.players[8].x = -14.5; st.players[8].y = -7.2; // #8 body-blocker right next to #4 LD!
+        st.players[9].x = -18.2; st.players[9].y = -9.5; // #10 carrier stuck in corner!
+        st.players[9].vx = 0;
+        st.players[9].vy = 0;
+
+        st.ball.x = -18.2;
+        st.ball.y = -9.5;
+        st.ball.vx = 0;
+        st.ball.vy = 0;
+        st.possession.phase = 'CONTROLLED';
+        st.possession.ownerId = st.players[9].player.id;
+        st.possession.controllingTeam = 'AWAY';
+        st.possession.lastTouchTeam = 'AWAY';
+        st.possession.lastTouchPlayerId = st.players[9].player.id;
+      };
+
+      const st = createMatchState(sc);
+      st.seed = 7711;
+      const brains = st.players.map((p, idx) => {
+        const b = createPlayerBrain(p.player.brainSpecies);
+        b.reset?.(st.seed, idx);
+        return b;
+      });
+
+      const carrierId = st.players[9].player.id;
+      let resolved = false;
+      for (let t = 0; t < 180; t++) {
+        stepMatchTick(st, brains);
+        const car = st.players[9];
+        if (st.possession.ownerId !== carrierId) {
+          resolved = true;
+          break;
+        }
+        if (Math.hypot(car.x - (-18.2), car.y - (-9.5)) >= 3.0) {
+          resolved = true;
+          break;
+        }
+        for (let d = 1; d <= 4; d++) {
+          if (Math.hypot(st.players[d].x - car.x, st.players[d].y - car.y) < 1.8) {
+            resolved = true;
+            break;
+          }
+        }
+        if (resolved) break;
+      }
+
+      expect(resolved).toBe(true);
+      expect(st.nanDetected).toBe(false);
+      expect(st.deadlockDetected).toBe(false);
+    }
+  });
 });

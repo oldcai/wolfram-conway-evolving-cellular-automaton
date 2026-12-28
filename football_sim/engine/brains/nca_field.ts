@@ -268,13 +268,19 @@ export class NcaLocalFieldBrain implements IPlayerBrain {
       mvX += toGoalX * 0.65;
       mvY += toGoalY * 0.35;
     } else if (!teamHasBall) {
-      // Press ball decisively when assigned or when ball threatens own half, else track anchor + wave7
-      const ballInOwnHalf = bx < 2.0;
-      const pressWeight = actor.isPrimaryPresser
-        ? 1.05
-        : (actor.pressAllowed || (ballInOwnHalf && dist2(ax, ay, bx, by) < 9.0) ? 0.72 + 0.20 * sAggr : 0.25);
-      mvX += toBallX * pressWeight + toAncX * (0.50 - pressWeight * 0.25);
-      mvY += toBallY * pressWeight + toAncY * (0.50 - pressWeight * 0.25);
+      // Press ball directly when assigned as primary presser (immune to nearby off-ball blocker wave insulation!)
+      if (actor.isPrimaryPresser) {
+        const bNorm = Math.hypot(bx - ax, by - ay) || 1;
+        mvX = (bx - ax) / bNorm;
+        mvY = (by - ay) / bNorm;
+      } else {
+        const ballInOwnHalf = bx < 2.0;
+        const pressWeight = (actor.pressAllowed || (ballInOwnHalf && dist2(ax, ay, bx, by) < 9.0))
+          ? 0.72 + 0.20 * sAggr
+          : 0.25;
+        mvX += toBallX * pressWeight + toAncX * (0.50 - pressWeight * 0.25);
+        mvY += toBallY * pressWeight + toAncY * (0.50 - pressWeight * 0.25);
+      }
     } else {
       // Off-ball support & forward channel runs
       mvX += toAncX * 0.45 + 0.25 * (0.3 + sRuns);
@@ -285,15 +291,48 @@ export class NcaLocalFieldBrain implements IPlayerBrain {
       mvX = Math.min(mvX, -0.65);
     }
 
-    // Kick readout: shoot decisively inside 16m when wave crest is open, or pass along wave gradient under pressure
+    // Kick readout: corner/stall escape & cutback, shoot inside 16m, or wave-guided forward pass
     let kickIntent: DirectControlOutput['kickIntent'];
     if (hasBall) {
+      const inCornerOrStalled = (ax > 14.0 && Math.abs(ay) > 7.0) || actor.carrierStallTicks > 60;
       const distGoal = Math.hypot(PITCH_HALF_L - ax, -ay);
       const centerBase = (NCA_CENTER * NCA_GRID_N + NCA_CENTER) * NCA_CHANNELS;
       const localWave = this.grid[centerBase + 6];
       const aimCornerY = ay >= 0 ? -1.68 : 1.68;
 
-      if (distGoal <= 16.5 && (localWave > rP.kickThreshold - 0.25 || distGoal <= 13.0)) {
+      if (inCornerOrStalled) {
+        // Prefer central cutback pass; otherwise drive squarely inward out of corner
+        let cutX = 0;
+        let cutY = 0;
+        let hasCut = false;
+        let bestCut = -1e9;
+        for (let i = 0; i < ctx.allPlayers.length; i++) {
+          const o = ctx.allPlayers[i];
+          if (o.team !== team || o.slotIndex === actor.slotIndex || o.phys.isGk) continue;
+          const [ox, oy] = toTeamLocal(team, o.x, o.y);
+          const dM = dist2(ax, ay, ox, oy);
+          if (dM < 2.2 || dM > 16.0) continue;
+          const sc = (Math.abs(ay) - Math.abs(oy)) * 0.9 + (ox >= 6.0 ? 2.5 : 0) - dM * 0.1;
+          if (sc > bestCut) {
+            bestCut = sc;
+            cutX = ox;
+            cutY = oy;
+            hasCut = true;
+          }
+        }
+        if (hasCut) {
+          const pdx = cutX - ax;
+          const pdy = cutY - ay;
+          kickIntent = {
+            dirX: pdx,
+            dirY: pdy,
+            powerRatio: clamp(0.50 + Math.hypot(pdx, pdy) / 22.0, 0.50, 0.92),
+          };
+        } else {
+          mvX = ax > 13.5 ? -0.55 : 0.55;
+          mvY = ay >= 0 ? -0.90 : 0.90;
+        }
+      } else if (distGoal <= 16.5 && (localWave > rP.kickThreshold - 0.25 || distGoal <= 13.0)) {
         kickIntent = {
           dirX: PITCH_HALF_L - ax,
           dirY: aimCornerY - ay,
