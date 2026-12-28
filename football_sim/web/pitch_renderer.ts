@@ -76,6 +76,13 @@ export interface PitchRenderState {
   layout: PitchLayoutMode;
   displayMode: PitchDisplayMode;
   staminaEnabled: boolean;
+  /**
+   * Which team belongs to the human manager during league matches ('HOME' | 'AWAY').
+   * When set, the user's team ALWAYS renders in signature Red with a subtle warm-gold halo
+   * and crisp orientation cues, while the opponent ALWAYS renders in cool muted Blue.
+   * When null/undefined (e.g. neutral exhibition or training), 'HOME' defaults to Red.
+   */
+  userTeam?: 'HOME' | 'AWAY' | null;
   /** Optional subtle school trim dot on player tokens */
   showSchoolTrim?: boolean;
   players: readonly RenderPlayerToken[];
@@ -315,7 +322,7 @@ export class PitchRenderer {
     ctx.scale(this.dpr, this.dpr);
 
     const field = this.computeFieldRect(state.layout);
-    this.drawTurfAndMarkings(ctx, field, state.layout);
+    this.drawTurfAndMarkings(ctx, field, state.layout, state.userTeam ?? null);
 
     // Tactical / Replay overlays (hidden in pure 'live' mode so live never shows unrequested future lines)
     if (state.displayMode !== 'live') {
@@ -353,9 +360,14 @@ export class PitchRenderer {
       this.drawSkillCallout(ctx, state.skillCallout, field, state.layout);
     }
 
+    // Subtle top-center orientation & attack-direction cue pill (never collides with top-left shout or top-right mode pills)
+    if (state.layout === 'match_5v5' && state.userTeam) {
+      this.drawOrientationCue(ctx, field, state.userTeam);
+    }
+
     // Optional Goal Flash celebration banner
     if (state.goalFlash && state.goalFlash.progress > 0.01) {
-      this.drawGoalFlash(ctx, state.goalFlash);
+      this.drawGoalFlash(ctx, state.goalFlash, state.userTeam ?? null);
     }
 
     ctx.restore();
@@ -365,6 +377,7 @@ export class PitchRenderer {
     ctx: CanvasRenderingContext2D,
     field: FieldRect,
     layout: PitchLayoutMode,
+    userTeam: 'HOME' | 'AWAY' | null = null,
   ): void {
     // Apron
     ctx.fillStyle = PALETTE.apron;
@@ -506,7 +519,66 @@ export class PitchRenderer {
       ctx.beginPath(); ctx.arc(field.x + field.w, field.y, cr, Math.PI / 2, Math.PI); ctx.stroke();
       ctx.beginPath(); ctx.arc(field.x, field.y + field.h, cr, -Math.PI / 2, 0); ctx.stroke();
       ctx.beginPath(); ctx.arc(field.x + field.w, field.y + field.h, cr, Math.PI, 1.5 * Math.PI); ctx.stroke();
+
+      // Subtle low-opacity goal-area turf watermarks so Away right-to-left attack is unmistakable
+      if (userTeam) {
+        ctx.save();
+        ctx.font = `700 11px ${FONT_UI}`;
+        ctx.textBaseline = 'bottom';
+        const leftIsOurs = userTeam === 'HOME';
+        const labelY = midY - pbH / 2 - 7;
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = leftIsOurs ? 'rgba(248, 224, 214, 0.36)' : 'rgba(234, 198, 108, 0.44)';
+        ctx.fillText(leftIsOurs ? '我方球门' : '◂ 攻向球门', field.x + 6, labelY);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = leftIsOurs ? 'rgba(234, 198, 108, 0.44)' : 'rgba(248, 224, 214, 0.36)';
+        ctx.fillText(leftIsOurs ? '攻向球门 ▸' : '我方球门', field.x + field.w - 6, labelY);
+        ctx.restore();
+      }
     }
+  }
+
+  private drawOrientationCue(
+    ctx: CanvasRenderingContext2D,
+    field: FieldRect,
+    userTeam: 'HOME' | 'AWAY',
+  ): void {
+    const text =
+      userTeam === 'HOME'
+        ? '我方（红队）· 主场进攻 →'
+        : '← 我方（红队）· 客场进攻';
+    ctx.save();
+    ctx.font = `600 11.5px ${FONT_UI}`;
+    const textW = ctx.measureText(text).width;
+    const dotPad = 14;
+    const pillW = Math.ceil(textW) + dotPad + 20;
+    const pillH = 24;
+    const px = Math.round(field.x + (field.w - pillW) / 2);
+    const py = Math.max(8, Math.round(field.y + 8));
+
+    roundRectPath(ctx, px, py, pillW, pillH, 12);
+    ctx.fillStyle = 'rgba(11, 20, 15, 0.86)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(220, 76, 62, 0.58)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    // Signature Red team indicator dot
+    ctx.fillStyle = PALETTE.homeFill;
+    ctx.strokeStyle = PALETTE.homeRing;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(px + 13, py + pillH / 2, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#F6F0E8';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, px + 23, py + pillH / 2 + 0.5);
+    ctx.restore();
   }
 
   private drawGoalNet(
@@ -659,24 +731,30 @@ export class PitchRenderer {
   ): void {
     this.lastHits = [];
     const baseR = state.layout === 'training_half' ? 19.5 : 18.5;
+    const effectiveUserTeam: 'HOME' | 'AWAY' = state.userTeam ?? 'HOME';
+    const isUserControlled = (team: 'HOME' | 'AWAY'): boolean => team === effectiveUserTeam;
 
-    // 1. Draw tokens first (away then home so home tokens sit crisply on top)
-    const ordered = [...state.players].sort((a, b) => (a.team === b.team ? 0 : a.team === 'AWAY' ? -1 : 1));
+    // 1. Draw tokens first (opponent first, user team on top so our 5 players read crisply)
+    const ordered = [...state.players].sort((a, b) => {
+      const ua = isUserControlled(a.team) ? 1 : 0;
+      const ub = isUserControlled(b.team) ? 1 : 0;
+      return ua - ub;
+    });
     const tokenCoords = new Map<string, { x: number; y: number; r: number }>();
 
     for (const p of ordered) {
+      const isUser = isUserControlled(p.team);
       const pt = this.worldToScreen(p.x, p.y, field, state.layout);
-      const r = p.isGk && state.layout === 'training_half' ? baseR - 3 : p.team === 'AWAY' ? baseR - 0.5 : baseR;
+      const r = p.isGk && state.layout === 'training_half' ? baseR - 3 : !isUser ? baseR - 0.8 : baseR;
       tokenCoords.set(p.id, { x: pt.x, y: pt.y, r });
       this.lastHits.push({ id: p.id, team: p.team, cx: pt.x, cy: pt.y, r });
 
-      const isHome = p.team === 'HOME';
-      const fill = isHome
+      const fill = isUser
         ? PALETTE.homeFill
         : p.isGk && state.layout === 'training_half'
           ? PALETTE.gkAwayFill
           : PALETTE.awayFill;
-      const ring = isHome
+      const ring = isUser
         ? PALETTE.homeRing
         : p.isGk && state.layout === 'training_half'
           ? PALETTE.gkAwayRing
@@ -692,7 +770,7 @@ export class PitchRenderer {
       if (typeof p.facingRad === 'number') {
         const ang = this.facingToScreenRad(p.facingRad, state.layout);
         const outer = r + 12.5;
-        ctx.fillStyle = isHome ? 'rgba(250, 244, 232, 0.09)' : 'rgba(217, 236, 255, 0.08)';
+        ctx.fillStyle = isUser ? 'rgba(250, 244, 232, 0.10)' : 'rgba(217, 236, 255, 0.07)';
         ctx.beginPath();
         ctx.moveTo(pt.x, pt.y);
         ctx.arc(pt.x, pt.y, outer, ang - 0.42, ang + 0.42);
@@ -700,10 +778,21 @@ export class PitchRenderer {
         ctx.fill();
       }
 
+      // Subtle bright warm-gold / warm-white outer halo ring on USER's 5 players when userTeam is set
+      if (state.userTeam && isUser) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(250, 230, 178, 0.42)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, r + 3.2, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       // Optional under-foot stamina arc (ONLY when staminaEnabled === true!)
       if (state.staminaEnabled && typeof p.staminaRatio === 'number') {
-        const muted = !isHome;
-        const arcR = r + 5.4;
+        const muted = !isUser;
+        const arcR = r + 5.8;
         const startRad = (12 * Math.PI) / 180;
         const endRad = (168 * Math.PI) / 180;
         const ratio = Math.max(0.06, Math.min(1, p.staminaRatio));
@@ -728,11 +817,11 @@ export class PitchRenderer {
       // Selection ring (e.g. selected outgoing substitution target)
       if (p.isSelected) {
         ctx.save();
-        ctx.strokeStyle = 'rgba(234, 179, 72, 0.82)';
-        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = 'rgba(234, 179, 72, 0.86)';
+        ctx.lineWidth = 1.75;
         ctx.setLineDash([5, 4]);
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, r + 8.5, 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, r + 9.0, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
@@ -740,7 +829,7 @@ export class PitchRenderer {
       // Main kit circle
       ctx.fillStyle = fill;
       ctx.strokeStyle = ring;
-      ctx.lineWidth = 2.1;
+      ctx.lineWidth = isUser ? 2.25 : 1.9;
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
       ctx.fill();
@@ -753,8 +842,8 @@ export class PitchRenderer {
       ctx.arc(pt.x, pt.y, r - 3.4, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Optional restrained AI school accent micro-dot at top-right rim
-      if (state.showSchoolTrim && p.brainSpecies && isHome) {
+      // Optional restrained AI school accent micro-dot at top-right rim (always on USER's team)
+      if (state.showSchoolTrim && p.brainSpecies && isUser) {
         const meta = SCHOOL_META[p.brainSpecies];
         if (meta) {
           const dx = pt.x + (r - 1) * Math.cos(-Math.PI / 4);
@@ -778,11 +867,11 @@ export class PitchRenderer {
     }
 
     // 2. Draw high-opacity non-bleeding nameplates with automatic collision avoidance
-    // Priority: ball carrier / selected > active play participants > home > away
+    // Priority: ball carrier / selected > active play participants > user team > opponent team
     const labelPriority = (p: RenderPlayerToken): number => {
       if (p.hasBall || p.isSelected) return 4;
       if (p.isActiveParticipant) return 3;
-      if (p.team === 'HOME') return 2;
+      if (isUserControlled(p.team)) return 2;
       return 1;
     };
 
@@ -795,9 +884,10 @@ export class PitchRenderer {
       const pos = tokenCoords.get(p.id);
       if (!pos) continue;
 
+      const isUser = isUserControlled(p.team);
       const lowStam =
         state.staminaEnabled &&
-        p.team === 'HOME' &&
+        isUser &&
         typeof p.staminaRatio === 'number' &&
         p.staminaRatio < 0.45;
       const text = p.roleLabel ? `${p.name} · ${p.roleLabel}` : p.name;
@@ -818,14 +908,14 @@ export class PitchRenderer {
 
       ctx.save();
       roundRectPath(ctx, box.x, box.y, box.w, box.h, 5);
-      ctx.fillStyle = PALETTE.labelBg;
+      ctx.fillStyle = isUser ? 'rgba(20, 14, 13, 0.96)' : 'rgba(13, 20, 22, 0.86)';
       ctx.fill();
       ctx.strokeStyle = lowStam
-        ? 'rgba(230, 93, 80, 0.7)'
-        : p.team === 'HOME'
-          ? 'rgba(250, 244, 232, 0.34)'
-          : 'rgba(217, 236, 255, 0.32)';
-      ctx.lineWidth = 1;
+        ? 'rgba(230, 93, 80, 0.8)'
+        : isUser
+          ? 'rgba(240, 174, 114, 0.62)'
+          : 'rgba(139, 178, 214, 0.28)';
+      ctx.lineWidth = isUser ? 1.15 : 0.9;
       ctx.stroke();
 
       if (lowStam) {
@@ -835,7 +925,7 @@ export class PitchRenderer {
         ctx.fill();
       }
 
-      ctx.fillStyle = PALETTE.ink;
+      ctx.fillStyle = isUser ? '#FFF9F2' : '#C8D8E6';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(text, pos.x + (lowStam ? 4 : 0), box.y + box.h / 2 + 0.5);
@@ -902,9 +992,15 @@ export class PitchRenderer {
     ctx.restore();
   }
 
-  private drawGoalFlash(ctx: CanvasRenderingContext2D, flash: GoalFlashState): void {
+  private drawGoalFlash(
+    ctx: CanvasRenderingContext2D,
+    flash: GoalFlashState,
+    userTeam: 'HOME' | 'AWAY' | null = null,
+  ): void {
     const alpha = Math.min(1, flash.progress * 1.6);
-    const accent = flash.team === 'HOME' ? PALETTE.accent : PALETTE.awayFill;
+    const isOurs = userTeam ? flash.team === userTeam : flash.team === 'HOME';
+    const accent = isOurs ? PALETTE.accent : PALETTE.awayFill;
+    const headline = userTeam ? (isOurs ? '我方破门 · GOAL!' : '对手进球 · GOAL') : 'GOAL · 破门得分';
     const bannerW = 320;
     const bannerH = 66;
     const bx = (this.cssW - bannerW) / 2;
@@ -923,7 +1019,7 @@ export class PitchRenderer {
     ctx.font = `700 12px ${FONT_UI}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('GOAL · 破门得分', bx + bannerW / 2, by + 20);
+    ctx.fillText(headline, bx + bannerW / 2, by + 20);
 
     ctx.fillStyle = PALETTE.ink;
     ctx.font = `700 17px ${FONT_UI}`;

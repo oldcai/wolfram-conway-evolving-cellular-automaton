@@ -14,9 +14,12 @@ import {
   getMarketRerollFee,
   getRivalMentality,
   getSortedStandings,
+  GOAL_BONUS_CAP,
+  GOAL_BONUS_PER_GOAL,
   LEAGUE_ROUNDS_PER_SEASON,
   MARKET_FREEZE_FEE,
   MARKET_TRIAL_FEE,
+  MATCH_PRIZES,
   renameUserClub,
   repairLineupAndBench,
   rerollMarket,
@@ -27,6 +30,7 @@ import {
   settleWeekAndAdvance,
   shouldPromptClubRename,
   signMarketPlayer,
+  SPONSOR_INCOME,
   toggleFreezeMarketPlayer,
   type TrialScrimmageReport,
 } from '../club/economy';
@@ -2134,27 +2138,64 @@ class FootballManagerApp {
     if (!sess || !overlay) return;
 
     const st = sess.state;
-    const userGF = sess.userSide === 'HOME' ? st.home.score : st.away.score;
-    const userGA = sess.userSide === 'HOME' ? st.away.score : st.home.score;
-    const resLabel = userGF > userGA ? '全取 3 分 · 胜' : userGF === userGA ? '握手言和 · 平' : '惜败 · 负';
-    const resClass = userGF > userGA ? 'text-accent' : userGF === userGA ? 'text-gold' : 'text-danger';
+    const userIsHome = sess.userSide === 'HOME';
+    const userGF = userIsHome ? st.home.score : st.away.score;
+    const userGA = userIsHome ? st.away.score : st.home.score;
+    const diff = userGF - userGA;
+    const isWin = diff > 0;
+    const isDraw = diff === 0;
+    const stateCls = isWin ? 'is-win' : isDraw ? 'is-draw' : 'is-loss';
+    const heroIcon = isWin ? '#icon-trophy' : isDraw ? '#icon-shield-draw' : '#icon-shield-loss';
+    const heroTitle = isWin ? (diff >= 3 ? '大胜！' : '胜利！') : isDraw ? '平局' : '惜败';
+    const ptsPill = isWin ? '+3 积分' : isDraw ? '+1 积分' : '0 积分';
+    const sideLabel = userIsHome ? '我方 · 主场' : '我方 · 客场';
+
+    const homeCrestHref = userIsHome ? '#icon-crest-home' : '#icon-crest-away';
+    const awayCrestHref = userIsHome ? '#icon-crest-away' : '#icon-crest-home';
+    const scoreBlockHtml = `
+      <div class="settlement-score">
+        <div class="settle-team settle-team--home">
+          <svg width="30" height="34" aria-hidden="true"><use href="${homeCrestHref}"></use></svg>
+          <div class="settle-team-meta">
+            <strong class="settle-team-name">${sess.homeName}</strong>
+            ${userIsHome ? `<span class="user-side-pill">${sideLabel}</span>` : `<span class="text-muted" style="font-size:11px">主队</span>`}
+          </div>
+        </div>
+        <div class="settle-score-core">
+          <span class="settle-score-num num-condensed ${userIsHome ? 'is-ours' : ''}">${st.home.score}</span>
+          <span class="settle-score-sep">:</span>
+          <span class="settle-score-num num-condensed ${!userIsHome ? 'is-ours' : ''}">${st.away.score}</span>
+        </div>
+        <div class="settle-team settle-team--away">
+          <div class="settle-team-meta">
+            <strong class="settle-team-name">${sess.awayName}</strong>
+            ${!userIsHome ? `<span class="user-side-pill">${sideLabel}</span>` : `<span class="text-muted" style="font-size:11px">客队</span>`}
+          </div>
+          <svg width="30" height="34" aria-hidden="true"><use href="${awayCrestHref}"></use></svg>
+        </div>
+      </div>
+    `;
 
     if (sess.mode === 'exhibition') {
       overlay.innerHTML = `
-        <div class="settlement-card">
-          <div class="section-head">
-            <h3 class="panel-title">流派对抗赛终场</h3>
-            <span class="${resClass} fw-700">${resLabel}</span>
+        <div class="settlement-card ${stateCls}">
+          <div class="settle-hero">
+            <div class="settle-hero-left">
+              <span class="settle-hero-icon"><svg width="22" height="22" aria-hidden="true"><use href="${heroIcon}"></use></svg></span>
+              <div>
+                <h3 class="settle-hero-title">${heroTitle}</h3>
+                <div class="settle-hero-sub">跨算法流派对抗赛 · 终场哨响</div>
+              </div>
+            </div>
+            <span class="settle-pts-pill">展示赛</span>
           </div>
-          <div class="settlement-score">
-            <strong>${sess.homeName}</strong>
-            <span class="num-condensed" style="font-size:36px">${st.home.score} : ${st.away.score}</span>
-            <strong>${sess.awayName}</strong>
+          <div class="settle-body">
+            ${scoreBlockHtml}
+            <div class="settlement-rows">
+              <div class="settlement-row"><span class="text-muted">比赛性质</span><span>同物理引擎展示赛 · 不计入联赛积分与金币</span></div>
+            </div>
+            <button id="btn-exh-return" class="btn-primary-cta" type="button">返回联赛天梯与流派榜</button>
           </div>
-          <div class="settlement-rows">
-            <div class="settlement-row"><span class="text-muted">展示赛模式</span><span>不计入联赛积分与金币</span></div>
-          </div>
-          <button id="btn-exh-return" class="btn-primary-cta" type="button">返回跨算法流派竞技场</button>
         </div>
       `;
       overlay.hidden = false;
@@ -2166,23 +2207,51 @@ class FootballManagerApp {
       return;
     }
 
+    const div = this.season.division;
+    const matchPrize = isWin ? MATCH_PRIZES[div].win : isDraw ? MATCH_PRIZES[div].draw : MATCH_PRIZES[div].loss;
+    const goalBonus = Math.min(userGF, GOAL_BONUS_CAP) * GOAL_BONUS_PER_GOAL;
+    const sponsor = SPONSOR_INCOME[div];
+    const grossIncome = matchPrize + goalBonus + sponsor;
+    const wages = this.season.weeklyWageLiability;
+    const netCash = grossIncome - wages;
+    const netStr = netCash >= 0 ? `+¥${netCash.toLocaleString('en-US')}` : `-¥${Math.abs(netCash).toLocaleString('en-US')}`;
+    const prizeDetail = `${isWin ? '胜场' : isDraw ? '平局' : '参赛'} ¥${matchPrize}${goalBonus > 0 ? ` + 进球 ¥${goalBonus}` : ''} + 赞助 ¥${sponsor}`;
+    const heroSub = `${DIVISION_NAMES[div]} · 第 ${this.season.week} 轮 · ${userIsHome ? '主场' : '客场'}完赛${isWin && userGA === 0 ? ' · 零封对手' : ''}`;
+
     overlay.innerHTML = `
-      <div class="settlement-card">
-        <div class="section-head">
-          <h3 class="panel-title">终场哨响 · 第 ${this.season.week} 轮结算</h3>
-          <span class="${resClass} fw-700">${resLabel}</span>
+      <div class="settlement-card ${stateCls}">
+        <div class="settle-hero">
+          <div class="settle-hero-left">
+            <span class="settle-hero-icon"><svg width="22" height="22" aria-hidden="true"><use href="${heroIcon}"></use></svg></span>
+            <div>
+              <h3 class="settle-hero-title">${heroTitle}</h3>
+              <div class="settle-hero-sub">${heroSub}</div>
+            </div>
+          </div>
+          <span class="settle-pts-pill num">${ptsPill}</span>
         </div>
-        <div class="settlement-score">
-          <strong>${sess.homeName}</strong>
-          <span class="num-condensed" style="font-size:36px">${st.home.score} : ${st.away.score}</span>
-          <strong>${sess.awayName}</strong>
+        <div class="settle-body">
+          ${scoreBlockHtml}
+          <div class="settlement-rows">
+            <div class="settlement-row">
+              <span class="text-muted">本轮奖金（${prizeDetail}）</span>
+              <span class="num text-accent fw-700">+¥${grossIncome.toLocaleString('en-US')}</span>
+            </div>
+            <div class="settlement-row">
+              <span class="text-muted">本周球队薪资</span>
+              <span class="num text-danger">-¥${wages.toLocaleString('en-US')}</span>
+            </div>
+            <div class="settlement-row settlement-row--total">
+              <span>预计本轮净收益</span>
+              <span class="num ${netCash >= 0 ? 'text-accent' : 'text-danger'}">${netStr}</span>
+            </div>
+            <div class="settlement-row">
+              <span class="text-muted">首发默契 & 下轮训练站位</span>
+              <span class="text-gold">默契 +2%~8% · 自动沿用</span>
+            </div>
+          </div>
+          <button id="btn-settle-week" class="btn-primary-cta" type="button">${this.season.week >= LEAGUE_ROUNDS_PER_SEASON ? '结算本轮 · 进入休赛期' : '结算本轮 · 进入下一轮训练'}</button>
         </div>
-        <div class="settlement-rows">
-          <div class="settlement-row"><span class="text-muted">首发默契自然增长</span><span class="text-gold">+2% ~ +8%</span></div>
-          <div class="settlement-row"><span class="text-muted">下轮训练站位</span><span class="text-accent">自动沿用本轮安排</span></div>
-          <div class="settlement-row"><span class="text-muted">预计薪资扣除</span><span class="num">¥ ${this.season.weeklyWageLiability}</span></div>
-        </div>
-        <button id="btn-settle-week" class="btn-primary-cta" type="button">${this.season.week >= LEAGUE_ROUNDS_PER_SEASON ? '结算本轮 · 进入休赛期' : '结算本轮 · 进入下一轮训练'}</button>
       </div>
     `;
     overlay.hidden = false;
@@ -2285,19 +2354,43 @@ class FootballManagerApp {
     if (clockEl) clockEl.textContent = `${mm}:${ss}`;
     if (halfEl) halfEl.textContent = st.finished ? '终场' : st.half === 1 ? '上半场' : '下半场';
 
+    const isUserHome = sess.userSide === 'HOME';
+    const isLeague = sess.mode === 'league';
+    const bugEl = document.getElementById('broadcast-bug');
+    if (bugEl) bugEl.dataset.userSide = isLeague ? sess.userSide : 'HOME';
+
+    const homeBlock = document.getElementById('bug-home-block');
+    const awayBlock = document.getElementById('bug-away-block');
+    homeBlock?.classList.toggle('is-user-team', isLeague && isUserHome);
+    awayBlock?.classList.toggle('is-user-team', isLeague && !isUserHome);
+
+    const homeSideTag = document.getElementById('bug-home-side-tag');
+    const awaySideTag = document.getElementById('bug-away-side-tag');
+    if (homeSideTag) {
+      homeSideTag.hidden = !(isLeague && isUserHome);
+      homeSideTag.textContent = '我方 · 主场';
+    }
+    if (awaySideTag) {
+      awaySideTag.hidden = !(isLeague && !isUserHome);
+      awaySideTag.textContent = '我方 · 客场';
+    }
+
+    // Place Red User Crest (#icon-crest-home) on OUR club side and Blue Rival Crest (#icon-crest-away) on Opponent side
+    const homeCrestUse = document.getElementById('bug-home-crest-use');
+    const awayCrestUse = document.getElementById('bug-away-crest-use');
+    const homeCrestHref = !isLeague || isUserHome ? '#icon-crest-home' : '#icon-crest-away';
+    const awayCrestHref = !isLeague || isUserHome ? '#icon-crest-away' : '#icon-crest-home';
+    homeCrestUse?.setAttribute('href', homeCrestHref);
+    awayCrestUse?.setAttribute('href', awayCrestHref);
+
     const homeMonoEl = document.getElementById('crest-home-mono');
     const awayMonoEl = document.getElementById('crest-away-mono');
     if (homeMonoEl) {
-      homeMonoEl.textContent =
-        sess.mode === 'league' && sess.userSide === 'HOME'
-          ? this.season.clubMonogram
-          : deriveClubMonogram(sess.homeName);
+      homeMonoEl.textContent = isLeague ? this.season.clubMonogram : deriveClubMonogram(sess.homeName);
     }
     if (awayMonoEl) {
-      awayMonoEl.textContent =
-        sess.mode === 'league' && sess.userSide === 'AWAY'
-          ? this.season.clubMonogram
-          : deriveClubMonogram(sess.awayName);
+      const oppName = isUserHome ? sess.awayName : sess.homeName;
+      awayMonoEl.textContent = deriveClubMonogram(isLeague ? oppName : sess.awayName);
     }
 
     const matchSoundBtn = document.getElementById('btn-match-sound-toggle');
@@ -2306,13 +2399,16 @@ class FootballManagerApp {
       matchSoundBtn.classList.toggle('is-on', this.settings.soundEnabled);
     }
 
-    // Compact live stats
+    // Compact live stats (flank progression reflects OUR team in both Home and Away games!)
     const hTouch = Math.max(1, sess.diag.homeTotalTouches);
     const aTouch = Math.max(1, sess.diag.awayTotalTouches);
     const hPoss = Math.round((hTouch / (hTouch + aTouch)) * 100);
     const hShotsOn = st.players.filter((p) => p.team === 'HOME').reduce((s, p) => s + p.shotsOnTarget, 0);
     const aShotsOn = st.players.filter((p) => p.team === 'AWAY').reduce((s, p) => s + p.shotsOnTarget, 0);
-    const flankPct = Math.round((sess.diag.homeWingTouches / hTouch) * 100);
+    const flankPct =
+      sess.userSide === 'HOME'
+        ? Math.round((sess.diag.homeWingTouches / hTouch) * 100)
+        : Math.round((sess.diag.awayWingTouches / aTouch) * 100);
 
     const possEl = document.getElementById('mh-poss');
     const shotsEl = document.getElementById('mh-shots');
@@ -2677,6 +2773,7 @@ class FootballManagerApp {
       layout: 'match_5v5',
       displayMode: sess.displayMode,
       staminaEnabled: this.settings.staminaEnabled,
+      userTeam: sess.mode === 'league' ? sess.userSide : null,
       showSchoolTrim: true,
       players: tokens,
       ball: { x: st.ball.x, y: st.ball.y, trail: sess.ballTrail },
