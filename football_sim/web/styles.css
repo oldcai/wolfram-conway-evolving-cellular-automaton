@@ -1908,16 +1908,19 @@ body {
   color: #FF9C91;
 }
 
-/* Club Rename Modal */
+/* Club Rename & Settings Modals (always above settlement overlay & headers) */
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(6, 11, 8, 0.76);
+  background: rgba(6, 11, 8, 0.78);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 90;
-  padding: 20px;
+  z-index: 950;
+  padding: 16px;
+  overflow-y: auto;
 }
 
 .modal-backdrop[hidden] {
@@ -3004,6 +3007,96 @@ body {
   justify-content: center;
   pointer-events: none;
   background: rgba(10, 22, 16, 0.36);
+}
+
+/* Non-Blocking Opt-In Replay Prompt Pill on Match Pitch Edge (4.5s auto-dismiss) */
+.replay-prompt-pill {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px 4px 4px;
+  border-radius: 999px;
+  background: rgba(11, 20, 15, 0.92);
+  border: 1px solid rgba(234, 179, 72, 0.52);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48);
+  animation: promptSlideIn 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.replay-prompt-pill.is-goal {
+  background: linear-gradient(135deg, rgba(16, 40, 27, 0.96), rgba(34, 29, 14, 0.94));
+  border-color: rgba(52, 211, 126, 0.78);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52), 0 0 16px rgba(52, 211, 126, 0.24);
+}
+
+@keyframes promptSlideIn {
+  from { opacity: 0; transform: translateY(8px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.replay-prompt-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  height: 28px;
+  padding: 0 8px 0 9px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+
+.replay-prompt-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #FFF7DF;
+}
+
+.replay-prompt-pill.is-goal .replay-prompt-btn {
+  color: #EFFFF5;
+}
+
+.replay-prompt-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--gold);
+  flex-shrink: 0;
+}
+
+.replay-prompt-pill.is-goal .replay-prompt-dot {
+  background: var(--accent-bright);
+  box-shadow: 0 0 8px rgba(52, 211, 126, 0.78);
+}
+
+.replay-prompt-close {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.replay-prompt-close:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.1);
 }
 
 /* Broadcast Auto Slow-Mo Replay Overlay Bar on Match Pitch */
@@ -4428,28 +4521,32 @@ body {
   accent-color: var(--accent);
 }
 
-/* Match Settlement Overlay — High-Impact Semantic Win / Draw / Loss Card */
+/* Match Settlement Overlay — Top-Level Fixed Viewport Modal (Zero Clipping at 800px / 844px) */
 .settlement-overlay {
-  position: absolute;
+  position: fixed;
   inset: 0;
-  background: rgba(7, 12, 9, 0.84);
-  backdrop-filter: blur(2px);
+  z-index: 920;
+  background: rgba(7, 11, 9, 0.78);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
-  z-index: 15;
+  padding: 16px;
+  overflow-y: auto;
 }
 
 .settlement-card {
-  width: min(492px, 94%);
+  width: min(492px, 94vw);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  margin: auto;
   background: var(--panel);
   border: 1px solid var(--border-strong);
   border-radius: 14px;
   padding: 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62);
 }
 
@@ -4470,12 +4567,13 @@ body {
 
 .settle-hero {
   position: relative;
-  padding: 16px 22px 15px;
+  padding: 13px 20px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .settlement-card.is-win .settle-hero {
@@ -4576,10 +4674,10 @@ body {
 }
 
 .settle-body {
-  padding: 16px 22px 20px;
+  padding: 13px 20px 16px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
 }
 
 .settlement-score {
@@ -4587,7 +4685,7 @@ body {
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 12px;
-  padding: 12px 14px;
+  padding: 10px 14px;
   border-radius: 10px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -4663,9 +4761,9 @@ body {
 .settlement-rows {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
   font-size: 12.5px;
-  padding: 10px 12px;
+  padding: 9px 12px;
   border-radius: 9px;
   background: rgba(13, 20, 16, 0.55);
   border: 1px solid var(--border-subtle);
@@ -5561,18 +5659,13 @@ body {
     max-height: 280px;
   }
 
-  /* Full-viewport fixed modal for Settlement Card so 220px mobile pitch never clips it */
+  /* Full-viewport fixed modal for Settlement Card */
   .settlement-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 80;
     padding: 14px;
-    overflow-y: auto;
   }
 
   .settlement-card {
     width: min(92vw, 480px);
-    margin: auto;
   }
 
   .formation-btn {
@@ -5995,6 +6088,19 @@ body {
   .club-header .nav-tab--ladder {
     font-size: 10.5px;
     padding: 0 3px;
+  }
+
+  .replay-prompt-pill {
+    right: 8px;
+    bottom: 8px;
+    max-width: calc(100% - 16px);
+  }
+
+  .replay-prompt-btn {
+    font-size: 11px;
+    height: 26px;
+    padding: 0 6px 0 8px;
+    gap: 5px;
   }
 
   .slowmo-hud {

@@ -295,6 +295,8 @@ interface LiveMatchSession {
   lastEventCount: number;
   highlightBuffer: HighlightFrameSnap[];
   pendingHighlight: { triggerEvent: MatchEvent; triggerType: HighlightTriggerType; fireAtTick: number } | null;
+  replayPrompt: { clip: HighlightClip; expiresAtMs: number } | null;
+  lastPromptShotTick: number;
   activeSlowMo: { clip: HighlightClip; frameIdx: number; accumMs: number; holdMs: number; speed: number } | null;
   matchHighlightIds: string[];
 }
@@ -910,7 +912,13 @@ class FootballManagerApp {
       this.toggleAutoSlowMo(!this.settings.autoSlowMoReplay);
     });
 
-    // Live Match Auto Slow-Mo Skip Button
+    // Live Match Opt-In Slow-Mo Prompt Pill + Skip Button
+    document.getElementById('btn-trigger-prompt-replay')?.addEventListener('click', () => {
+      this.startSlowMoFromPrompt();
+    });
+    document.getElementById('btn-dismiss-replay-prompt')?.addEventListener('click', () => {
+      this.hideReplayPrompt();
+    });
     document.getElementById('btn-skip-slowmo')?.addEventListener('click', () => {
       this.finishActiveSlowMo();
     });
@@ -1322,7 +1330,8 @@ class FootballManagerApp {
     this.settings.autoSlowMoReplay = enabled;
     this.saveSettings();
     this.syncSettingsModalControls();
-    this.showToast(enabled ? '进球自动慢放回放已开启' : '进球自动慢放回放已关闭（片段仍会自动保存至回放室）');
+    if (!enabled) this.hideReplayPrompt();
+    this.showToast(enabled ? '射门后慢放提示已开启（点击提示即可慢放）' : '射门后慢放提示已关闭（片段仍会自动保存至回放室）');
   }
 
   private isUntrainedNewArrival(p: Player): boolean {
@@ -1422,6 +1431,9 @@ class FootballManagerApp {
     if (view !== 'match') {
       const slowHud = document.getElementById('match-slowmo-hud');
       if (slowHud) slowHud.hidden = true;
+      const settleOverlay = document.getElementById('match-settlement-overlay');
+      if (settleOverlay) settleOverlay.hidden = true;
+      this.hideReplayPrompt();
     }
 
     if (view === 'training') {
@@ -2700,6 +2712,8 @@ class FootballManagerApp {
       lastEventCount: 0,
       highlightBuffer: [captureHighlightFrameSnap(state)],
       pendingHighlight: null,
+      replayPrompt: null,
+      lastPromptShotTick: -999,
       activeSlowMo: null,
       matchHighlightIds: [],
     };
@@ -2707,6 +2721,7 @@ class FootballManagerApp {
     this.matchRenderer?.clearImpacts();
     const slowHud = document.getElementById('match-slowmo-hud');
     if (slowHud) slowHud.hidden = true;
+    this.hideReplayPrompt();
     const overlay = document.getElementById('match-settlement-overlay');
     if (overlay) overlay.hidden = true;
 
@@ -2827,6 +2842,7 @@ class FootballManagerApp {
     if (!sess || sess.state.finished) return;
     sess.pendingHighlight = null;
     sess.activeSlowMo = null;
+    this.hideReplayPrompt();
     const slowHud = document.getElementById('match-slowmo-hud');
     if (slowHud) slowHud.hidden = true;
     const maxRaw = sess.state.config.durationTicks * 3 + 2000;
@@ -2839,6 +2855,61 @@ class FootballManagerApp {
     this.sound.play('fulltime_whistle', { force: true });
     this.renderMatchAll();
     this.showPostMatchSettlement();
+  }
+
+  private showReplayPrompt(clip: HighlightClip): void {
+    const sess = this.matchSession;
+    if (!sess || sess.state.finished || sess.activeSlowMo) return;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    sess.replayPrompt = { clip, expiresAtMs: now + 4500 };
+
+    const pill = document.getElementById('match-replay-prompt');
+    const txt = document.getElementById('match-replay-prompt-text');
+    if (!pill || !txt) return;
+    const isGoal = clip.triggerType === 'GOAL';
+    const isSave = clip.triggerType === 'SAVE';
+    txt.textContent = isGoal
+      ? '精彩进球 · 点击慢放回放 ▶'
+      : isSave
+        ? '精彩扑救 · 点击慢放回放 ▶'
+        : '精彩射门 · 点击慢放回放 ▶';
+    pill.classList.toggle('is-goal', isGoal);
+    pill.classList.toggle('is-action', !isGoal);
+    // Retrigger subtle entrance animation cleanly
+    pill.hidden = true;
+    void pill.offsetWidth;
+    pill.hidden = false;
+  }
+
+  private hideReplayPrompt(): void {
+    if (this.matchSession) {
+      this.matchSession.replayPrompt = null;
+    }
+    const pill = document.getElementById('match-replay-prompt');
+    if (pill) pill.hidden = true;
+  }
+
+  private startSlowMoFromPrompt(): void {
+    const sess = this.matchSession;
+    if (!sess || !sess.replayPrompt || sess.state.finished) return;
+    const clip = sess.replayPrompt.clip;
+    this.hideReplayPrompt();
+    if (clip.frames.length < 4) return;
+
+    sess.activeSlowMo = {
+      clip,
+      frameIdx: 0,
+      accumMs: 0,
+      holdMs: 0,
+      speed: 0.4,
+    };
+    const slowHud = document.getElementById('match-slowmo-hud');
+    const slowCap = document.getElementById('match-slowmo-caption');
+    const slowLabel = document.getElementById('match-slowmo-label');
+    if (slowLabel) slowLabel.textContent = '慢放回放 · 0.4×';
+    if (slowCap) slowCap.textContent = clip.title;
+    if (slowHud) slowHud.hidden = false;
+    this.renderMatchCanvas();
   }
 
   private pulseScorebugGoal(team: 'HOME' | 'AWAY'): void {
@@ -2901,6 +2972,14 @@ class FootballManagerApp {
 
     if (sess.paused) return;
 
+    // Auto-dismiss opt-in replay prompt pill cleanly after 4.5s if user ignores it
+    if (sess.replayPrompt) {
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (nowMs >= sess.replayPrompt.expiresAtMs) {
+        this.hideReplayPrompt();
+      }
+    }
+
     const ticksPerFrame = sess.speed; // 1x = 60Hz, 2x = 120Hz, 4x = 240Hz
     for (let k = 0; k < ticksPerFrame; k++) {
       if (sess.state.finished) break;
@@ -2942,21 +3021,23 @@ class FootballManagerApp {
             assistText: assister ? `助攻：${assister}` : undefined,
             progress: 1.0,
           };
-          // Capture goal highlight after 0.65s (~39 ticks) so impact shake & celebration land first
+          // Capture goal highlight after ~0.6s (always highest priority over pending SHOT/SAVE)
           sess.pendingHighlight = {
             triggerEvent: ev,
             triggerType: 'GOAL',
-            fireAtTick: sess.state.tick + 39,
+            fireAtTick: sess.state.tick + 36,
           };
+          sess.lastPromptShotTick = sess.state.tick;
         } else if (ev.type === 'SAVE') {
           this.sound.play('gk_save');
           this.matchRenderer?.triggerImpact('SAVE', sess.state.ball.x, sess.state.ball.y);
-          if (sess.speed <= 2 && !sess.pendingHighlight) {
+          if (!sess.pendingHighlight || sess.pendingHighlight.triggerType === 'SHOT') {
             sess.pendingHighlight = {
               triggerEvent: ev,
               triggerType: 'SAVE',
-              fireAtTick: sess.state.tick + 32,
+              fireAtTick: sess.state.tick + 28,
             };
+            sess.lastPromptShotTick = sess.state.tick;
           }
         } else if (ev.type === 'TACKLE') {
           this.matchRenderer?.triggerImpact('TACKLE', wx, wy);
@@ -2985,6 +3066,14 @@ class FootballManagerApp {
         } else if (ev.type === 'SHOT') {
           this.sound.play('ball_kick', { volumeScale: 1.0 });
           this.matchRenderer?.triggerImpact('SHOT', wx, wy);
+          if (!sess.pendingHighlight && sess.state.tick - sess.lastPromptShotTick >= 150) {
+            sess.pendingHighlight = {
+              triggerEvent: ev,
+              triggerType: 'SHOT',
+              fireAtTick: sess.state.tick + 30,
+            };
+            sess.lastPromptShotTick = sess.state.tick;
+          }
         } else if (ev.type === 'PASS') {
           this.sound.play('ball_kick', { volumeScale: 0.62 });
         }
@@ -2993,7 +3082,7 @@ class FootballManagerApp {
       this.renderMatchTimeline();
     }
 
-    // Fire pending highlight extraction & optional auto slow-mo replay
+    // Extract highlight silently & show non-blocking opt-in prompt pill (NEVER auto-interrupt live match!)
     if (sess.pendingHighlight && (sess.state.tick >= sess.pendingHighlight.fireAtTick || sess.state.finished)) {
       const pend = sess.pendingHighlight;
       sess.pendingHighlight = null;
@@ -3026,19 +3115,7 @@ class FootballManagerApp {
       this.renderHeader();
 
       if (this.settings.autoSlowMoReplay && !sess.state.finished && clip.frames.length >= 6) {
-        sess.activeSlowMo = {
-          clip,
-          frameIdx: 0,
-          accumMs: 0,
-          holdMs: 0,
-          speed: 0.4,
-        };
-        const slowHud = document.getElementById('match-slowmo-hud');
-        const slowCap = document.getElementById('match-slowmo-caption');
-        const slowLabel = document.getElementById('match-slowmo-label');
-        if (slowLabel) slowLabel.textContent = '慢放回放 · 0.4×';
-        if (slowCap) slowCap.textContent = clip.title;
-        if (slowHud) slowHud.hidden = false;
+        this.showReplayPrompt(clip);
       }
     }
 
@@ -3054,6 +3131,7 @@ class FootballManagerApp {
       this.renderMatchSpeciesDigest();
     }
     if (sess.state.finished) {
+      this.hideReplayPrompt();
       this.sound.stopAmbience();
       this.sound.play('fulltime_whistle', { force: true });
       this.renderMatchAll();

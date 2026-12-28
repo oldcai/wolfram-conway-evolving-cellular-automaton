@@ -391,6 +391,16 @@
               <button class="mode-btn" role="tab" aria-selected="false" data-pitch-mode="replay" type="button">回放</button>
             </div>
 
+            <div id="match-replay-prompt" class="replay-prompt-pill" hidden>
+              <button id="btn-trigger-prompt-replay" class="replay-prompt-btn" type="button">
+                <span class="replay-prompt-dot" aria-hidden="true"></span>
+                <span id="match-replay-prompt-text">精彩进球 · 点击慢放回放 ▶</span>
+              </button>
+              <button id="btn-dismiss-replay-prompt" class="replay-prompt-close" type="button" aria-label="关闭慢放提示">
+                <svg width="11" height="11" aria-hidden="true"><use href="#icon-close"></use></svg>
+              </button>
+            </div>
+
             <div id="match-slowmo-hud" class="slowmo-hud" hidden>
               <span class="slowmo-badge">
                 <span class="slowmo-rec-dot" aria-hidden="true"></span>
@@ -401,7 +411,6 @@
             </div>
 
             <div id="match-goal-overlay" class="goal-overlay" hidden></div>
-            <div id="match-settlement-overlay" class="settlement-overlay" hidden></div>
           </div>
 
           <aside class="panel match-timeline-panel">
@@ -650,6 +659,9 @@
       </button>
     </footer>
 
+    <!-- Top-Level Match Settlement Modal (Never Clipped by Pitch Panel or Header/Dock) -->
+    <div id="match-settlement-overlay" class="settlement-overlay" hidden role="dialog" aria-modal="true" aria-label="比赛结算"></div>
+
     <!-- Quiet Game Settings Modal (Sound / Stamina System / Reset Save) -->
     <div id="settings-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
       <div class="modal-card settings-modal-card">
@@ -682,8 +694,8 @@
 
           <div class="settings-row">
             <div class="settings-row-info">
-              <strong class="settings-row-title">进球自动慢放回放</strong>
-              <span class="settings-row-desc">比赛中破门或精彩扑救后自动以 0.4× 慢放展示传切路线</span>
+              <strong class="settings-row-title">射门后显示慢放提示</strong>
+              <span class="settings-row-desc">比赛中破门、射门或扑救后在球场角落显示 4.5 秒慢放入口，点击才回放</span>
             </div>
             <button id="btn-settings-slowmo" class="settings-toggle-btn is-on" type="button" role="switch" aria-checked="true">开</button>
           </div>
