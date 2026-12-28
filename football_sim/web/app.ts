@@ -127,12 +127,25 @@ import {
 import { FootballSoundEngine } from './audio/sound_engine';
 import {
   PitchRenderer,
+  renderReplayFrameOnContext,
   type GoalFlashState,
   type PitchDisplayMode,
   type PitchRenderState,
   type RenderPlayerToken,
   type TacticalOverlayVector,
 } from './pitch_renderer';
+import {
+  captureHighlightFrameSnap,
+  exportHighlightVideo,
+  extractHighlightClip,
+  HighlightClipStore,
+  isVideoExportSupported,
+  triggerBlobDownload,
+  type HighlightClip,
+  type HighlightFrameSnap,
+  type HighlightPlayerMeta,
+  type HighlightTriggerType,
+} from './replay_recorder';
 import {
   mountPlaystyleSpectrum,
   mountRadar,
@@ -253,7 +266,7 @@ const SHOUT_META: ReadonlyArray<{ id: ShoutId; key: string; title: string; eff: 
   { id: 'WING_OVERLOAD', key: '3', title: '边中结合', eff: '边锋内切 · 肋部直塞' },
 ];
 
-type NavViewId = 'training' | 'match' | 'squad' | 'market' | 'league';
+type NavViewId = 'training' | 'match' | 'squad' | 'market' | 'replays' | 'league';
 type ExhibitionSpeciesChoice = BrainSpeciesId | 'mixed';
 
 // ============================================================================
@@ -280,6 +293,10 @@ interface LiveMatchSession {
   recentSkillCallout: { text: string; x: number; y: number; expiresAtTick: number } | null;
   ladderMeta?: ChallengeResponse;
   lastEventCount: number;
+  highlightBuffer: HighlightFrameSnap[];
+  pendingHighlight: { triggerEvent: MatchEvent; triggerType: HighlightTriggerType; fireAtTick: number } | null;
+  activeSlowMo: { clip: HighlightClip; frameIdx: number; accumMs: number; holdMs: number; speed: number } | null;
+  matchHighlightIds: string[];
 }
 
 interface DrillPlaybackState {
@@ -295,6 +312,7 @@ interface DrillPlaybackState {
 interface AppSettings {
   staminaEnabled: boolean;
   soundEnabled: boolean;
+  autoSlowMoReplay: boolean;
 }
 
 const MENTALITY_ORDER: ReadonlyArray<MentalityId> = ['PARK_THE_BUS', 'BALANCED', 'ALL_OUT_ATTACK'];
@@ -376,15 +394,31 @@ class FootballManagerApp {
   // Live Match state
   private matchSession: LiveMatchSession | null = null;
 
+  // Standalone Highlights / Replays state
+  private savedClips: HighlightClip[] = [];
+  private activeReplayId: string | null = null;
+  private replayFilter: 'ALL' | 'GOAL' | 'ACTION' = 'ALL';
+  private replayPlayback = {
+    frameIdx: 0,
+    playing: true,
+    speed: 0.4,
+    loop: true,
+    accumMs: 0,
+  };
+  private replayExporting = false;
+
   // Renderers
   private trainingRenderer: PitchRenderer | null = null;
   private matchRenderer: PitchRenderer | null = null;
+  private replaysRenderer: PitchRenderer | null = null;
   private rafId = 0;
   private lastRafTime = 0;
 
   constructor() {
     this.settings = this.loadSettings();
     this.navDots = this.loadNavDots();
+    this.savedClips = HighlightClipStore.load();
+    this.activeReplayId = this.savedClips[0]?.id ?? null;
     this.ladderIdentity = this.loadOrCreateLadderIdentity();
     this.sound = new FootballSoundEngine({
       basePath: './audio',
@@ -418,12 +452,13 @@ class FootballManagerApp {
         return {
           staminaEnabled: parsed.staminaEnabled !== false,
           soundEnabled: parsed.soundEnabled !== false,
+          autoSlowMoReplay: parsed.autoSlowMoReplay !== false,
         };
       }
     } catch {
       // ignore storage errors
     }
-    return { staminaEnabled: true, soundEnabled: true };
+    return { staminaEnabled: true, soundEnabled: true, autoSlowMoReplay: true };
   }
 
   private saveSettings(): void {
@@ -763,7 +798,7 @@ class FootballManagerApp {
     if (mCanvas) {
       this.matchRenderer = new PitchRenderer(mCanvas);
       mCanvas.addEventListener('click', (ev) => {
-        if (!this.matchSession || !this.matchRenderer) return;
+        if (!this.matchSession || !this.matchRenderer || this.matchSession.activeSlowMo) return;
         const hitId = this.matchRenderer.hitTestPlayer(ev.clientX, ev.clientY, this.matchSession.userSide);
         if (hitId) {
           this.matchSession.selectedSubOutId = hitId;
@@ -771,6 +806,10 @@ class FootballManagerApp {
           this.renderMatchCanvas();
         }
       });
+    }
+    const rCanvas = document.getElementById('replays-pitch-canvas') as HTMLCanvasElement | null;
+    if (rCanvas) {
+      this.replaysRenderer = new PitchRenderer(rCanvas);
     }
     window.addEventListener('resize', () => {
       this.trainingRenderer?.resize();
@@ -866,6 +905,76 @@ class FootballManagerApp {
     });
     document.getElementById('btn-settings-stamina')?.addEventListener('click', () => {
       this.toggleStaminaModule(!this.settings.staminaEnabled);
+    });
+    document.getElementById('btn-settings-slowmo')?.addEventListener('click', () => {
+      this.toggleAutoSlowMo(!this.settings.autoSlowMoReplay);
+    });
+
+    // Live Match Auto Slow-Mo Skip Button
+    document.getElementById('btn-skip-slowmo')?.addEventListener('click', () => {
+      this.finishActiveSlowMo();
+    });
+
+    // Standalone Replays Page Static Controls
+    document.getElementById('btn-replay-play')?.addEventListener('click', () => {
+      const clip = this.getActiveReplayClip();
+      if (!clip) return;
+      if (!this.replayPlayback.playing && this.replayPlayback.frameIdx >= clip.frames.length - 1) {
+        this.replayPlayback.frameIdx = 0;
+      }
+      this.replayPlayback.playing = !this.replayPlayback.playing;
+      this.updateReplayTransportDom();
+    });
+
+    const replayScrub = document.getElementById('replay-scrubber') as HTMLInputElement | null;
+    replayScrub?.addEventListener('input', () => {
+      const clip = this.getActiveReplayClip();
+      if (!clip || clip.frames.length === 0) return;
+      const maxIdx = Math.max(0, clip.frames.length - 1);
+      this.replayPlayback.frameIdx = Math.min(maxIdx, Math.max(0, Math.round((Number(replayScrub.value) / 100) * maxIdx)));
+      this.replayPlayback.playing = false;
+      this.renderReplaysCanvas();
+      this.updateReplayTransportDom();
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-replay-speed]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sp = Number(btn.dataset.replaySpeed);
+        if (!Number.isFinite(sp) || sp <= 0) return;
+        this.replayPlayback.speed = sp;
+        this.updateReplayTransportDom();
+        this.renderReplaysCanvas();
+      });
+    });
+
+    document.getElementById('btn-replay-loop')?.addEventListener('click', () => {
+      this.replayPlayback.loop = !this.replayPlayback.loop;
+      this.updateReplayTransportDom();
+    });
+
+    document.getElementById('btn-replay-download')?.addEventListener('click', () => {
+      void this.handleExportActiveReplay();
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-replay-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const f = btn.dataset.replayFilter;
+        this.replayFilter = f === 'GOAL' || f === 'ACTION' ? f : 'ALL';
+        this.renderReplaysView();
+      });
+    });
+
+    document.getElementById('btn-replay-clear-all')?.addEventListener('click', () => {
+      HighlightClipStore.clear();
+      this.savedClips = [];
+      this.activeReplayId = null;
+      this.renderHeader();
+      this.renderReplaysView();
+      this.showToast('已清空所有本地保存的精彩回放');
+    });
+
+    document.getElementById('btn-replay-goto-squad')?.addEventListener('click', () => {
+      this.switchView('squad');
     });
 
     // Reset Save (2-click safe confirm inside Settings Modal)
@@ -1201,6 +1310,19 @@ class FootballManagerApp {
       stamBtn.classList.toggle('is-on', this.settings.staminaEnabled);
       stamBtn.setAttribute('aria-checked', String(this.settings.staminaEnabled));
     }
+    const slowMoBtn = document.getElementById('btn-settings-slowmo');
+    if (slowMoBtn) {
+      slowMoBtn.textContent = this.settings.autoSlowMoReplay ? '开' : '关';
+      slowMoBtn.classList.toggle('is-on', this.settings.autoSlowMoReplay);
+      slowMoBtn.setAttribute('aria-checked', String(this.settings.autoSlowMoReplay));
+    }
+  }
+
+  private toggleAutoSlowMo(enabled: boolean): void {
+    this.settings.autoSlowMoReplay = enabled;
+    this.saveSettings();
+    this.syncSettingsModalControls();
+    this.showToast(enabled ? '进球自动慢放回放已开启' : '进球自动慢放回放已关闭（片段仍会自动保存至回放室）');
   }
 
   private isUntrainedNewArrival(p: Player): boolean {
@@ -1282,7 +1404,7 @@ class FootballManagerApp {
     if (clubHdr) clubHdr.hidden = view === 'match';
     if (matchHdr) matchHdr.hidden = view !== 'match';
 
-    const views: NavViewId[] = ['training', 'match', 'squad', 'market', 'league'];
+    const views: NavViewId[] = ['training', 'match', 'squad', 'market', 'replays', 'league'];
     for (const v of views) {
       const sec = document.getElementById(`view-${v}`);
       if (sec) {
@@ -1297,6 +1419,11 @@ class FootballManagerApp {
       btn.setAttribute('aria-selected', String(act));
     });
 
+    if (view !== 'match') {
+      const slowHud = document.getElementById('match-slowmo-hud');
+      if (slowHud) slowHud.hidden = true;
+    }
+
     if (view === 'training') {
       this.renderTrainingView();
       this.trainingRenderer?.resize();
@@ -1309,6 +1436,15 @@ class FootballManagerApp {
       this.renderSquadView();
     } else if (view === 'market') {
       this.renderMarketView();
+    } else if (view === 'replays') {
+      this.savedClips = HighlightClipStore.load();
+      if (!this.activeReplayId || !this.savedClips.some((c) => c.id === this.activeReplayId)) {
+        this.activeReplayId = this.savedClips[0]?.id ?? null;
+        this.replayPlayback.frameIdx = 0;
+      }
+      this.renderReplaysView();
+      this.replaysRenderer?.resize();
+      this.renderReplaysCanvas();
     } else if (view === 'league') {
       if (this.season.phase === 'OFFSEASON') {
         this.leagueSubTab = 'local';
@@ -1341,6 +1477,12 @@ class FootballManagerApp {
     const ladderRankEl = document.getElementById('hdr-ladder-rank');
     if (ladderRankEl) {
       ladderRankEl.textContent = `#${rank}`;
+    }
+
+    const replayCountEl = document.getElementById('hdr-replay-count');
+    if (replayCountEl) {
+      replayCountEl.hidden = this.savedClips.length === 0;
+      replayCountEl.textContent = String(this.savedClips.length);
     }
 
     const standEl = document.getElementById('club-standing');
@@ -2556,8 +2698,15 @@ class FootballManagerApp {
       recentSkillCallout: null,
       ladderMeta: opts.ladderMeta,
       lastEventCount: 0,
+      highlightBuffer: [captureHighlightFrameSnap(state)],
+      pendingHighlight: null,
+      activeSlowMo: null,
+      matchHighlightIds: [],
     };
 
+    this.matchRenderer?.clearImpacts();
+    const slowHud = document.getElementById('match-slowmo-hud');
+    if (slowHud) slowHud.hidden = true;
     const overlay = document.getElementById('match-settlement-overlay');
     if (overlay) overlay.hidden = true;
 
@@ -2676,6 +2825,10 @@ class FootballManagerApp {
   private fastForwardCurrentMatch(): void {
     const sess = this.matchSession;
     if (!sess || sess.state.finished) return;
+    sess.pendingHighlight = null;
+    sess.activeSlowMo = null;
+    const slowHud = document.getElementById('match-slowmo-hud');
+    if (slowHud) slowHud.hidden = true;
     const maxRaw = sess.state.config.durationTicks * 3 + 2000;
     while (!sess.state.finished && sess.state.tick < maxRaw) {
       stepMatchTick(sess.state, sess.brains, sess.diag);
@@ -2688,41 +2841,128 @@ class FootballManagerApp {
     this.showPostMatchSettlement();
   }
 
-  private stepLiveMatchFrame(): void {
+  private pulseScorebugGoal(team: 'HOME' | 'AWAY'): void {
+    const el = document.getElementById(team === 'HOME' ? 'bug-score-home' : 'bug-score-away');
+    if (!el) return;
+    el.classList.remove('is-score-pop');
+    void el.offsetWidth;
+    el.classList.add('is-score-pop');
+    window.setTimeout(() => el.classList.remove('is-score-pop'), 580);
+  }
+
+  private buildHighlightPlayersMeta(sess: LiveMatchSession): HighlightPlayerMeta[] {
+    return sess.state.players.map((rt, idx) => ({
+      id: rt.player.id,
+      slotIndex: rt.slotIndex,
+      team: rt.team,
+      name: rt.player.name,
+      jerseyNumber: rt.phys.isGk ? 1 : this.getShirtNumber(rt.player, idx + 1),
+      role: rt.role,
+      brainSpecies: rt.player.brainSpecies,
+      isGk: rt.phys.isGk,
+    }));
+  }
+
+  private finishActiveSlowMo(): void {
     const sess = this.matchSession;
-    if (!sess || sess.paused || sess.state.finished) return;
+    if (!sess) return;
+    sess.activeSlowMo = null;
+    const slowHud = document.getElementById('match-slowmo-hud');
+    if (slowHud) slowHud.hidden = true;
+    this.renderMatchCanvas();
+  }
+
+  private stepLiveMatchFrame(dtMs: number): void {
+    const sess = this.matchSession;
+    if (!sess || sess.state.finished) return;
+
+    // If an auto slow-motion replay is playing right on the match pitch, advance it smoothly
+    if (sess.activeSlowMo) {
+      const sm = sess.activeSlowMo;
+      const msPerFrame = (1000 / 30) / sm.speed;
+      sm.accumMs += dtMs;
+      if (sm.accumMs >= msPerFrame) {
+        const adv = Math.floor(sm.accumMs / msPerFrame);
+        sm.accumMs -= adv * msPerFrame;
+        if (sm.frameIdx + adv < sm.clip.frames.length) {
+          sm.frameIdx += adv;
+        } else {
+          sm.frameIdx = Math.max(0, sm.clip.frames.length - 1);
+          sm.holdMs += dtMs;
+          if (sm.holdMs >= 360) {
+            this.finishActiveSlowMo();
+            return;
+          }
+        }
+      }
+      this.renderMatchCanvas();
+      return;
+    }
+
+    if (sess.paused) return;
 
     const ticksPerFrame = sess.speed; // 1x = 60Hz, 2x = 120Hz, 4x = 240Hz
     for (let k = 0; k < ticksPerFrame; k++) {
       if (sess.state.finished) break;
       stepMatchTick(sess.state, sess.brains, sess.diag);
+      if (sess.state.tick % 2 === 0) {
+        sess.highlightBuffer.push(captureHighlightFrameSnap(sess.state));
+        if (sess.highlightBuffer.length > 210) {
+          sess.highlightBuffer.shift();
+        }
+      }
     }
 
     // Track short ball trail
     sess.ballTrail.push({ x: sess.state.ball.x, y: sess.state.ball.y });
     if (sess.ballTrail.length > 10) sess.ballTrail.shift();
 
-    // Detect newly scored goals & trigger audio SFX cleanly
+    // Detect newly scored goals, saves, shots, tackles, skills -> trigger audio + 60fps canvas juice!
     if (sess.state.events.length > sess.lastEventCount) {
       for (let i = sess.lastEventCount; i < sess.state.events.length; i++) {
         const ev = sess.state.events[i];
+        const actorRt = ev.actorId ? sess.state.players.find((p) => p.player.id === ev.actorId) : undefined;
+        const wx = actorRt ? actorRt.x : sess.state.ball.x;
+        const wy = actorRt ? actorRt.y : sess.state.ball.y;
+
         if (ev.type === 'GOAL') {
           this.sound.play('goal_roar', { force: true });
-          const scorer = sess.state.players.find((p) => p.player.id === ev.actorId)?.player.name ?? '破门';
+          const scorer = actorRt?.player.name ?? '破门';
           const assister = ev.targetId
             ? sess.state.players.find((p) => p.player.id === ev.targetId)?.player.name
             : undefined;
+          const scoringTeam = ev.team ?? 'HOME';
+          const isOurs = scoringTeam === sess.userSide;
+          const goalX = scoringTeam === 'HOME' ? 19.6 : -19.6;
+          this.matchRenderer?.triggerImpact('GOAL', goalX, sess.state.ball.y, isOurs ? '#34D37E' : '#3B82C4');
+          this.pulseScorebugGoal(scoringTeam);
           sess.goalFlash = {
             scorerName: scorer,
-            team: ev.team ?? 'HOME',
+            team: scoringTeam,
             assistText: assister ? `助攻：${assister}` : undefined,
             progress: 1.0,
           };
+          // Capture goal highlight after 0.65s (~39 ticks) so impact shake & celebration land first
+          sess.pendingHighlight = {
+            triggerEvent: ev,
+            triggerType: 'GOAL',
+            fireAtTick: sess.state.tick + 39,
+          };
         } else if (ev.type === 'SAVE') {
           this.sound.play('gk_save');
+          this.matchRenderer?.triggerImpact('SAVE', sess.state.ball.x, sess.state.ball.y);
+          if (sess.speed <= 2 && !sess.pendingHighlight) {
+            sess.pendingHighlight = {
+              triggerEvent: ev,
+              triggerType: 'SAVE',
+              fireAtTick: sess.state.tick + 32,
+            };
+          }
+        } else if (ev.type === 'TACKLE') {
+          this.matchRenderer?.triggerImpact('TACKLE', wx, wy);
         } else if (ev.type === 'DRIBBLE_BEAT') {
           this.sound.play('ball_kick', { volumeScale: 0.72 });
-          const actorRt = sess.state.players.find((p) => p.player.id === ev.actorId);
+          this.matchRenderer?.triggerImpact('DRIBBLE_BEAT', wx, wy);
           if (actorRt) {
             sess.recentSkillCallout = {
               text: `${actorRt.player.name} · 变向过人！`,
@@ -2733,7 +2973,7 @@ class FootballManagerApp {
           }
         } else if (ev.type === 'WALL_PASS') {
           this.sound.play('ball_kick', { volumeScale: 0.85 });
-          const actorRt = sess.state.players.find((p) => p.player.id === ev.actorId);
+          this.matchRenderer?.triggerImpact('DRIBBLE_BEAT', wx, wy, '#34D37E');
           if (actorRt) {
             sess.recentSkillCallout = {
               text: `${actorRt.player.name} · 撞墙二过一！`,
@@ -2744,12 +2984,62 @@ class FootballManagerApp {
           }
         } else if (ev.type === 'SHOT') {
           this.sound.play('ball_kick', { volumeScale: 1.0 });
+          this.matchRenderer?.triggerImpact('SHOT', wx, wy);
         } else if (ev.type === 'PASS') {
           this.sound.play('ball_kick', { volumeScale: 0.62 });
         }
       }
       sess.lastEventCount = sess.state.events.length;
       this.renderMatchTimeline();
+    }
+
+    // Fire pending highlight extraction & optional auto slow-mo replay
+    if (sess.pendingHighlight && (sess.state.tick >= sess.pendingHighlight.fireAtTick || sess.state.finished)) {
+      const pend = sess.pendingHighlight;
+      sess.pendingHighlight = null;
+      const clip = extractHighlightClip({
+        frames: sess.highlightBuffer,
+        recentEvents: sess.state.events,
+        playersMeta: this.buildHighlightPlayersMeta(sess),
+        triggerEvent: pend.triggerEvent,
+        triggerType: pend.triggerType,
+        userTeam: sess.mode === 'exhibition' ? null : sess.userSide,
+        homeName: sess.homeName,
+        awayName: sess.awayName,
+        homeMono:
+          sess.userSide === 'HOME'
+            ? this.season.clubMonogram || deriveClubMonogram(sess.homeName)
+            : deriveClubMonogram(sess.homeName),
+        awayMono:
+          sess.userSide === 'AWAY'
+            ? this.season.clubMonogram || deriveClubMonogram(sess.awayName)
+            : deriveClubMonogram(sess.awayName),
+        homeScore: sess.state.home.score,
+        awayScore: sess.state.away.score,
+        staminaEnabled: sess.state.config.stamina.enabled,
+        durationTicks: sess.state.config.durationTicks,
+      });
+
+      this.savedClips = HighlightClipStore.save(clip);
+      this.activeReplayId = clip.id;
+      sess.matchHighlightIds.push(clip.id);
+      this.renderHeader();
+
+      if (this.settings.autoSlowMoReplay && !sess.state.finished && clip.frames.length >= 6) {
+        sess.activeSlowMo = {
+          clip,
+          frameIdx: 0,
+          accumMs: 0,
+          holdMs: 0,
+          speed: 0.4,
+        };
+        const slowHud = document.getElementById('match-slowmo-hud');
+        const slowCap = document.getElementById('match-slowmo-caption');
+        const slowLabel = document.getElementById('match-slowmo-label');
+        if (slowLabel) slowLabel.textContent = '慢放回放 · 0.4×';
+        if (slowCap) slowCap.textContent = clip.title;
+        if (slowHud) slowHud.hidden = false;
+      }
     }
 
     if (sess.goalFlash) {
@@ -2969,6 +3259,13 @@ class FootballManagerApp {
              </div>`
           : '';
 
+    const replayBtnHtml =
+      sess.matchHighlightIds.length > 0
+        ? `<div class="settle-secondary-actions settle-secondary-actions--single">
+             <button id="btn-settle-view-replays" class="btn-secondary" type="button">本场精彩回放 (${sess.matchHighlightIds.length})</button>
+           </div>`
+        : '';
+
     overlay.innerHTML = `
       <div class="settlement-card ${stateCls}">
         <div class="settle-hero">
@@ -3004,6 +3301,7 @@ class FootballManagerApp {
           ${coachGuideHtml}
           <button id="btn-settle-week" class="btn-primary-cta" type="button">${isSeasonEnd ? '结算本轮 · 进入休赛期' : '结算本轮 · 备战下一轮'}</button>
           ${secondaryActionsHtml}
+          ${replayBtnHtml}
         </div>
       </div>
     `;
@@ -3012,6 +3310,7 @@ class FootballManagerApp {
     const finalizeLeagueSettlement = (destView: NavViewId, openOnlineLadder = false): void => {
       if (sess.settled) return;
       sess.settled = true;
+      const latestClipId = sess.matchHighlightIds[sess.matchHighlightIds.length - 1] ?? null;
       const settled = settleWeekAndAdvance(
         this.season,
         {
@@ -3036,6 +3335,11 @@ class FootballManagerApp {
       this.lastPairPreviewKey = '';
       this.refreshTrainingPreview(true);
       const nextView: NavViewId = this.season.phase === 'OFFSEASON' ? 'league' : destView;
+      if (destView === 'replays' && latestClipId) {
+        this.activeReplayId = latestClipId;
+        this.replayPlayback.frameIdx = 0;
+        this.replayPlayback.playing = true;
+      }
       if (openOnlineLadder && nextView === 'league' && this.isOnlineRuntime() && this.season.phase !== 'OFFSEASON') {
         this.leagueSubTab = 'online';
       }
@@ -3056,6 +3360,9 @@ class FootballManagerApp {
     });
     document.getElementById('btn-settle-go-market')?.addEventListener('click', () => {
       finalizeLeagueSettlement('market', false);
+    });
+    document.getElementById('btn-settle-view-replays')?.addEventListener('click', () => {
+      finalizeLeagueSettlement('replays', false);
     });
   }
 
@@ -3552,6 +3859,13 @@ class FootballManagerApp {
   private renderMatchCanvas(): void {
     const sess = this.matchSession;
     if (!sess || !this.matchRenderer) return;
+    if (sess.activeSlowMo) {
+      this.matchRenderer.renderReplayClip(sess.activeSlowMo.clip, sess.activeSlowMo.frameIdx, {
+        speedLabel: `${sess.activeSlowMo.speed}×`,
+        showSlowMoBadge: true,
+      });
+      return;
+    }
     const st = sess.state;
 
     const tokens: RenderPlayerToken[] = st.players.map((rt, idx) => ({
@@ -4738,6 +5052,228 @@ class FootballManagerApp {
   }
 
   // --------------------------------------------------------------------------
+  // TAB 6: STANDALONE MATCH HIGHLIGHTS & HD VIDEO EXPORT
+  // --------------------------------------------------------------------------
+
+  private getFilteredReplayClips(): HighlightClip[] {
+    if (this.replayFilter === 'GOAL') {
+      return this.savedClips.filter((c) => c.triggerType === 'GOAL');
+    }
+    if (this.replayFilter === 'ACTION') {
+      return this.savedClips.filter((c) => c.triggerType === 'SAVE' || c.triggerType === 'SHOT');
+    }
+    return this.savedClips;
+  }
+
+  private getActiveReplayClip(): HighlightClip | null {
+    const list = this.getFilteredReplayClips();
+    if (list.length === 0) return null;
+    const found = list.find((c) => c.id === this.activeReplayId);
+    if (found) return found;
+    this.activeReplayId = list[0].id;
+    return list[0];
+  }
+
+  private renderReplaysView(): void {
+    const filtered = this.getFilteredReplayClips();
+    const activeClip = this.getActiveReplayClip();
+
+    // Sync filter pills
+    document.querySelectorAll<HTMLButtonElement>('[data-replay-filter]').forEach((btn) => {
+      const act = btn.dataset.replayFilter === this.replayFilter;
+      btn.classList.toggle('is-active', act);
+      btn.setAttribute('aria-selected', String(act));
+    });
+
+    const libCount = document.getElementById('replay-lib-count');
+    if (libCount) {
+      libCount.textContent = `已保存 ${this.savedClips.length} 段 · 本地持久保存`;
+    }
+    const clearBtn = document.getElementById('btn-replay-clear-all');
+    if (clearBtn) {
+      clearBtn.hidden = this.savedClips.length === 0;
+    }
+
+    const titleEl = document.getElementById('replay-active-title');
+    const subEl = document.getElementById('replay-active-subtitle');
+    const dlBtn = document.getElementById('btn-replay-download') as HTMLButtonElement | null;
+    const playerBody = document.getElementById('replay-player-body');
+    const emptyStage = document.getElementById('replay-empty-stage');
+
+    if (activeClip) {
+      if (playerBody) playerBody.hidden = false;
+      if (emptyStage) emptyStage.hidden = true;
+      if (titleEl) titleEl.textContent = activeClip.title;
+      if (subEl) subEl.textContent = activeClip.subtitle;
+      if (dlBtn) dlBtn.disabled = this.replayExporting || !isVideoExportSupported();
+      this.updateReplayTransportDom();
+      this.renderReplaysCanvas();
+    } else {
+      if (playerBody) playerBody.hidden = true;
+      if (emptyStage) emptyStage.hidden = false;
+      if (titleEl) titleEl.textContent = '精彩瞬间回放室';
+      if (subEl) {
+        subEl.textContent =
+          this.savedClips.length > 0
+            ? '当前筛选分类下暂无片段，请切换至「全部」查看'
+            : '自动捕捉进球前 2–4 脚快速传切与关键扑救 · 支持慢放复盘与高清视频导出';
+      }
+      if (dlBtn) dlBtn.disabled = true;
+    }
+
+    const listEl = document.getElementById('replay-library-list');
+    if (listEl) {
+      if (filtered.length === 0) {
+        listEl.innerHTML = `<div class="text-muted" style="padding:24px 10px;text-align:center;font-size:12px">${
+          this.savedClips.length === 0 ? '完成比赛进球或神扑后，片段将自动收录于此' : '该分类下暂无片段'
+        }</div>`;
+      } else {
+        listEl.innerHTML = filtered
+          .map((c) => {
+            const isAct = activeClip?.id === c.id;
+            const typeText = c.triggerType === 'GOAL' ? '进球' : c.triggerType === 'SAVE' ? '神扑' : '射门';
+            const durSec = (c.frames.length / 30).toFixed(1);
+            const passTag = c.buildupPassCount >= 2 ? `${c.buildupPassCount} 脚快传` : `${c.buildupLinks.length} 段连线`;
+            return `
+              <div class="replay-clip-card ${isAct ? 'is-active' : ''}" data-select-replay="${c.id}">
+                <div class="replay-clip-top">
+                  <span class="replay-clip-title">${c.title}</span>
+                  <span class="replay-type-badge replay-type-badge--${c.triggerType}">${typeText}</span>
+                </div>
+                <div class="replay-clip-sub">${c.subtitle}</div>
+                <div class="replay-clip-foot">
+                  <span class="num">${passTag} · ${durSec}s</span>
+                  <button class="card-remove-btn" data-delete-replay="${c.id}" type="button" title="删除此片段" aria-label="删除此片段">
+                    <svg width="11" height="11" aria-hidden="true"><use href="#icon-close"></use></svg>
+                  </button>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        listEl.querySelectorAll<HTMLElement>('[data-select-replay]').forEach((card) => {
+          card.addEventListener('click', (ev) => {
+            if ((ev.target as HTMLElement | null)?.closest('[data-delete-replay]')) return;
+            const id = card.dataset.selectReplay!;
+            this.activeReplayId = id;
+            this.replayPlayback.frameIdx = 0;
+            this.replayPlayback.accumMs = 0;
+            this.replayPlayback.playing = true;
+            this.renderReplaysView();
+          });
+        });
+
+        listEl.querySelectorAll<HTMLButtonElement>('[data-delete-replay]').forEach((btn) => {
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const id = btn.dataset.deleteReplay!;
+            this.savedClips = HighlightClipStore.delete(id);
+            if (this.activeReplayId === id) {
+              this.activeReplayId = this.savedClips[0]?.id ?? null;
+              this.replayPlayback.frameIdx = 0;
+            }
+            this.renderHeader();
+            this.renderReplaysView();
+          });
+        });
+      }
+    }
+  }
+
+  private updateReplayTransportDom(): void {
+    const clip = this.getActiveReplayClip();
+    const playIcon = document.getElementById('replay-play-icon-use');
+    if (playIcon) {
+      playIcon.setAttribute('href', this.replayPlayback.playing ? '#icon-pause' : '#icon-play');
+    }
+    const loopBtn = document.getElementById('btn-replay-loop');
+    if (loopBtn) {
+      loopBtn.textContent = `循环：${this.replayPlayback.loop ? '开' : '关'}`;
+      loopBtn.classList.toggle('is-on', this.replayPlayback.loop);
+    }
+    document.querySelectorAll<HTMLButtonElement>('[data-replay-speed]').forEach((btn) => {
+      btn.classList.toggle('is-active', Math.abs(Number(btn.dataset.replaySpeed) - this.replayPlayback.speed) < 0.01);
+    });
+    if (!clip) return;
+    const maxIdx = Math.max(1, clip.frames.length - 1);
+    const pct = Math.round((this.replayPlayback.frameIdx / maxIdx) * 100);
+    const scrub = document.getElementById('replay-scrubber') as HTMLInputElement | null;
+    if (scrub) scrub.value = String(pct);
+    const timeEl = document.getElementById('replay-time-cur');
+    if (timeEl) {
+      timeEl.textContent = `${(this.replayPlayback.frameIdx / 30).toFixed(1)}s / ${(clip.frames.length / 30).toFixed(1)}s`;
+    }
+    const buildEl = document.getElementById('replay-buildup-summary');
+    if (buildEl) {
+      buildEl.textContent =
+        clip.buildupPassCount >= 2
+          ? `${clip.buildupPassCount} 脚快速传递配合`
+          : clip.assisterName
+            ? `助攻：${clip.assisterName}`
+            : `${clip.buildupLinks.length} 段战术轨迹`;
+    }
+  }
+
+  private renderReplaysCanvas(): void {
+    const clip = this.getActiveReplayClip();
+    if (!clip || !this.replaysRenderer) return;
+    const spLabel = `${this.replayPlayback.speed}×`;
+    this.replaysRenderer.renderReplayClip(clip, this.replayPlayback.frameIdx, {
+      speedLabel: spLabel,
+      showSlowMoBadge: true,
+    });
+  }
+
+  private async handleExportActiveReplay(): Promise<void> {
+    const clip = this.getActiveReplayClip();
+    if (!clip || this.replayExporting) return;
+    if (!isVideoExportSupported()) {
+      this.showToast('当前浏览器不支持 MediaRecorder 视频录制导出');
+      return;
+    }
+    this.replayExporting = true;
+    const dlBtn = document.getElementById('btn-replay-download') as HTMLButtonElement | null;
+    const dlLabel = document.getElementById('btn-replay-download-label');
+    const banner = document.getElementById('replay-export-banner');
+    const expText = document.getElementById('replay-export-text');
+    const expBar = document.getElementById('replay-export-bar');
+    if (dlBtn) dlBtn.disabled = true;
+    if (dlLabel) dlLabel.textContent = '正在生成视频…';
+    if (banner) banner.hidden = false;
+
+    const exportSpeed = Math.min(0.7, Math.max(0.35, this.replayPlayback.speed));
+    try {
+      const { blob, filename } = await exportHighlightVideo(clip, {
+        speed: exportSpeed,
+        width: 1280,
+        height: 720,
+        fps: 30,
+        renderPitchFrame: (ctx, rect, c, frameIndex) => {
+          renderReplayFrameOnContext(ctx, rect, c, frameIndex, {
+            speedLabel: `${exportSpeed}×`,
+            showSlowMoBadge: false,
+          });
+        },
+        onProgress: (ratio) => {
+          const pct = Math.min(100, Math.round(ratio * 100));
+          if (expText) expText.textContent = `正在生成 720p 慢放视频 ${pct}%...`;
+          if (expBar) expBar.style.width = `${pct}%`;
+        },
+      });
+      triggerBlobDownload(blob, filename);
+      this.showToast(`视频已导出：${filename}（${(blob.size / 1024).toFixed(0)} KB）`);
+    } catch (err) {
+      this.showToast(`视频导出失败：${err instanceof Error ? err.message : '未知错误'}`);
+    } finally {
+      this.replayExporting = false;
+      if (banner) banner.hidden = true;
+      if (dlBtn) dlBtn.disabled = false;
+      if (dlLabel) dlLabel.textContent = '下载视频 (MP4/WebM)';
+    }
+  }
+
+  // --------------------------------------------------------------------------
   // MAIN 60FPS ANIMATION LOOP
   // --------------------------------------------------------------------------
 
@@ -4747,12 +5283,14 @@ class FootballManagerApp {
     else if (this.activeView === 'match') this.renderMatchAll();
     else if (this.activeView === 'squad') this.renderSquadView();
     else if (this.activeView === 'market') this.renderMarketView();
+    else if (this.activeView === 'replays') this.renderReplaysView();
     else if (this.activeView === 'league') this.renderLeagueView();
   }
 
   private renderActiveCanvas(): void {
     if (this.activeView === 'training') this.renderTrainingCanvas();
     else if (this.activeView === 'match') this.renderMatchCanvas();
+    else if (this.activeView === 'replays') this.renderReplaysCanvas();
     else if (this.activeView === 'market' && this.activeTrial) this.renderTrialCanvas();
   }
 
@@ -4774,7 +5312,27 @@ class FootballManagerApp {
           this.updateDrillScrubberDom();
         }
       } else if (this.activeView === 'match' && this.matchSession) {
-        this.stepLiveMatchFrame();
+        this.stepLiveMatchFrame(dtMs);
+      } else if (this.activeView === 'replays' && this.replayPlayback.playing) {
+        const clip = this.getActiveReplayClip();
+        if (clip && clip.frames.length > 1) {
+          const msPerFrame = (1000 / 30) / this.replayPlayback.speed;
+          this.replayPlayback.accumMs += dtMs;
+          if (this.replayPlayback.accumMs >= msPerFrame) {
+            const adv = Math.floor(this.replayPlayback.accumMs / msPerFrame);
+            this.replayPlayback.accumMs -= adv * msPerFrame;
+            if (this.replayPlayback.frameIdx + adv < clip.frames.length) {
+              this.replayPlayback.frameIdx += adv;
+            } else if (this.replayPlayback.loop) {
+              this.replayPlayback.frameIdx = 0;
+            } else {
+              this.replayPlayback.frameIdx = clip.frames.length - 1;
+              this.replayPlayback.playing = false;
+            }
+            this.renderReplaysCanvas();
+            this.updateReplayTransportDom();
+          }
+        }
       } else if (this.activeView === 'market' && this.activeTrial && this.activeTrial.report.frames.length > 1) {
         const msPerFrame = 1000 / 60; // 2x playback of 30fps trial recording
         this.activeTrial.accumMs += dtMs;

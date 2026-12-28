@@ -69,6 +69,13 @@
         <circle cx="10" cy="10" r="3.1" fill="none" stroke="currentColor" stroke-width="1.7" />
         <path d="M10 2.3v2.1M10 15.6v2.1M2.3 10h2.1M15.6 10h2.1M4.55 4.55l1.5 1.5M13.95 13.95l1.5 1.5M15.45 4.55l-1.5 1.5M6.05 13.95l-1.5 1.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
       </symbol>
+      <symbol id="icon-download" viewBox="0 0 18 18">
+        <path d="M9 2.6v8.2M5.7 7.8L9 11.1l3.3-3.3M3.2 13.8h11.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+      </symbol>
+      <symbol id="icon-film" viewBox="0 0 18 18">
+        <rect x="2.2" y="3.2" width="13.6" height="11.6" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6" />
+        <polygon points="7.4,6.4 12.2,9 7.4,11.6" fill="currentColor" />
+      </symbol>
     </defs>
   </svg>
 
@@ -98,6 +105,10 @@
         <button class="nav-tab" role="tab" aria-selected="false" data-nav="market">
           <span>转会市场</span>
           <span class="nav-dot" data-nav-dot="market" hidden aria-hidden="true"></span>
+        </button>
+        <button class="nav-tab nav-tab--replays" role="tab" aria-selected="false" data-nav="replays">
+          <span>回放</span>
+          <span id="hdr-replay-count" class="nav-count-pill num" hidden>0</span>
         </button>
         <button class="nav-tab nav-tab--ladder" role="tab" aria-selected="false" data-nav="league">
           <span>联赛天梯</span>
@@ -380,6 +391,15 @@
               <button class="mode-btn" role="tab" aria-selected="false" data-pitch-mode="replay" type="button">回放</button>
             </div>
 
+            <div id="match-slowmo-hud" class="slowmo-hud" hidden>
+              <span class="slowmo-badge">
+                <span class="slowmo-rec-dot" aria-hidden="true"></span>
+                <span id="match-slowmo-label">慢放回放 · 0.4×</span>
+              </span>
+              <span id="match-slowmo-caption" class="slowmo-caption"></span>
+              <button id="btn-skip-slowmo" class="btn-skip-slowmo" type="button">跳过回放 ▶</button>
+            </div>
+
             <div id="match-goal-overlay" class="goal-overlay" hidden></div>
             <div id="match-settlement-overlay" class="settlement-overlay" hidden></div>
           </div>
@@ -535,6 +555,90 @@
           <div id="arena-species-mount" class="species-telemetry-wrap"></div>
         </aside>
       </section>
+
+      <!-- 6. STANDALONE MATCH HIGHLIGHTS & HD VIDEO DOWNLOAD VIEW -->
+      <section id="view-replays" class="view view-replays" hidden aria-label="精彩回放">
+        <div class="panel replays-stage-panel">
+          <div class="panel-head replays-stage-head">
+            <div class="replays-stage-meta">
+              <h2 id="replay-active-title" class="panel-title">精彩瞬间回放室</h2>
+              <span id="replay-active-subtitle" class="text-muted">自动捕捉进球前 2–4 脚快速传切与关键扑救 · 支持慢放复盘与高清视频导出</span>
+            </div>
+            <div class="replays-stage-actions">
+              <button id="btn-replay-download" class="btn-primary-cta btn-replay-download" type="button" disabled>
+                <svg width="14" height="14" aria-hidden="true"><use href="#icon-download"></use></svg>
+                <span id="btn-replay-download-label">下载视频 (MP4/WebM)</span>
+              </button>
+            </div>
+          </div>
+          <div class="panel-sep"></div>
+
+          <div id="replay-player-body" class="replays-player-body">
+            <div class="replays-canvas-wrap">
+              <canvas id="replays-pitch-canvas" class="pitch-canvas"></canvas>
+              <div id="replay-export-banner" class="replay-export-banner" hidden>
+                <span id="replay-export-text">正在生成 720p 慢放视频 0%...</span>
+                <div class="progress-track"><div id="replay-export-bar" class="progress-fill progress-fill--accent" style="width:0%"></div></div>
+              </div>
+            </div>
+
+            <div class="replays-transport">
+              <button id="btn-replay-play" class="icon-circle-btn" type="button" aria-label="播放或暂停回放">
+                <svg width="13" height="13" aria-hidden="true"><use id="replay-play-icon-use" href="#icon-pause"></use></svg>
+              </button>
+
+              <div class="replays-scrubber-wrap">
+                <input id="replay-scrubber" class="replays-scrubber" type="range" min="0" max="100" value="0" aria-label="回放时间轴" />
+                <div class="replays-time-row">
+                  <span id="replay-time-cur" class="num text-sec">0.0s / 0.0s</span>
+                  <span id="replay-buildup-summary" class="text-gold"></span>
+                </div>
+              </div>
+
+              <div class="replays-controls-right">
+                <div id="replay-speed-group" class="speed-pill-group" role="group" aria-label="回放倍速">
+                  <button class="seg-speed num" data-replay-speed="0.25" type="button">0.25×</button>
+                  <button class="seg-speed num is-active" data-replay-speed="0.4" type="button">0.4×</button>
+                  <button class="seg-speed num" data-replay-speed="0.7" type="button">0.7×</button>
+                  <button class="seg-speed num" data-replay-speed="1" type="button">1.0×</button>
+                </div>
+                <button id="btn-replay-loop" class="hdr-chip-btn is-on" type="button" title="循环播放当前片段">循环：开</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="replay-empty-stage" class="replays-empty-stage" hidden>
+            <div class="replays-empty-icon">
+              <svg width="28" height="28" aria-hidden="true"><use href="#icon-film"></use></svg>
+            </div>
+            <h3 class="panel-title">还没有保存的比赛精彩片段</h3>
+            <p class="replays-empty-desc">
+              进入比赛后，每次破门得分与门前关键扑救都会自动截取前 2–4 脚快速传切与射门瞬间，支持 0.25× 慢放分析并一键导出 720p 高清视频！
+            </p>
+            <button id="btn-replay-goto-squad" class="btn-primary-cta" style="width:auto;height:40px;padding:0 20px;font-size:13.5px" type="button">
+              <span>前往阵容战术开赛</span>
+              <svg width="13" height="13" aria-hidden="true"><use href="#icon-play"></use></svg>
+            </button>
+          </div>
+        </div>
+
+        <aside class="panel replays-library-panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">精彩片段库</h2>
+              <span id="replay-lib-count" class="text-muted">已保存 0 段 · 本地持久保存</span>
+            </div>
+            <button id="btn-replay-clear-all" class="mini-action-btn" type="button" hidden>清空</button>
+          </div>
+          <div class="replays-filter-bar" role="tablist" aria-label="片段筛选">
+            <button class="pill-tab is-active" role="tab" data-replay-filter="ALL" type="button">全部</button>
+            <button class="pill-tab" role="tab" data-replay-filter="GOAL" type="button">进球</button>
+            <button class="pill-tab" role="tab" data-replay-filter="ACTION" type="button">射门与扑救</button>
+          </div>
+          <div class="panel-sep"></div>
+          <div id="replay-library-list" class="replays-library-list"></div>
+        </aside>
+      </section>
     </main>
 
     <!-- Quiet Bottom-of-Page Utility Footer (Naturally Scrolls at Bottom; Never Fixed Over Content) -->
@@ -574,6 +678,14 @@
               <span class="settings-row-desc">开启后比赛冲刺与日常训练消耗体能，休整可恢复</span>
             </div>
             <button id="btn-settings-stamina" class="settings-toggle-btn is-on" type="button" role="switch" aria-checked="true">开</button>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-row-info">
+              <strong class="settings-row-title">进球自动慢放回放</strong>
+              <span class="settings-row-desc">比赛中破门或精彩扑救后自动以 0.4× 慢放展示传切路线</span>
+            </div>
+            <button id="btn-settings-slowmo" class="settings-toggle-btn is-on" type="button" role="switch" aria-checked="true">开</button>
           </div>
 
           <div class="settings-row settings-row--danger">
