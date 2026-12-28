@@ -148,6 +148,13 @@ import {
 const STORAGE_KEY = 'football_sim_season_v1';
 const SETTINGS_KEY = 'football_sim_settings_v1';
 const LADDER_IDENTITY_KEY = 'football_sim_ladder_id_v1';
+const NAV_DOTS_KEY = 'football_sim_nav_dots_v1';
+
+interface NavDotState {
+  training: boolean;
+  market: boolean;
+  league: boolean;
+}
 
 interface LadderIdentity {
   clubId: string;
@@ -323,9 +330,11 @@ const SOLO_STYLE_OPTIONS: ReadonlyArray<{
 class FootballManagerApp {
   private season: ClubSeasonState;
   private settings: AppSettings;
+  private navDots: NavDotState = { training: false, market: false, league: false };
   private sound: FootballSoundEngine;
-  private activeView: NavViewId = 'training';
+  private activeView: NavViewId = 'squad';
   private resetConfirmPending = false;
+  private resetConfirmTimer: number | null = null;
   private renameModalAsOnboarding = false;
 
   // Spatial Training Board state
@@ -375,6 +384,7 @@ class FootballManagerApp {
 
   constructor() {
     this.settings = this.loadSettings();
+    this.navDots = this.loadNavDots();
     this.ladderIdentity = this.loadOrCreateLadderIdentity();
     this.sound = new FootballSoundEngine({
       basePath: './audio',
@@ -421,6 +431,39 @@ class FootballManagerApp {
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings));
     } catch {
       // ignore
+    }
+  }
+
+  private loadNavDots(): NavDotState {
+    try {
+      const raw = localStorage.getItem(NAV_DOTS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<NavDotState>;
+        return {
+          training: Boolean(parsed.training),
+          market: Boolean(parsed.market),
+          league: Boolean(parsed.league),
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return { training: false, market: false, league: false };
+  }
+
+  private saveNavDots(): void {
+    try {
+      localStorage.setItem(NAV_DOTS_KEY, JSON.stringify(this.navDots));
+    } catch {
+      // ignore
+    }
+  }
+
+  private renderNavDots(): void {
+    const keys: Array<keyof NavDotState> = ['training', 'market', 'league'];
+    for (const key of keys) {
+      const el = document.querySelector<HTMLElement>(`[data-nav-dot="${key}"]`);
+      if (el) el.hidden = !this.navDots[key];
     }
   }
 
@@ -798,41 +841,57 @@ class FootballManagerApp {
       this.submitClubRename();
     });
 
-    // Sound Toggle (club header + match header)
-    document.getElementById('btn-sound-toggle')?.addEventListener('click', () => {
-      this.toggleSoundEnabled(!this.settings.soundEnabled);
-    });
+    // Match Day header quick sound mute toggle
     document.getElementById('btn-match-sound-toggle')?.addEventListener('click', () => {
       this.toggleSoundEnabled(!this.settings.soundEnabled);
     });
 
-    // Global Stamina Toggle (header + squad sync)
-    const hdrStamina = document.getElementById('btn-stamina-toggle');
-    hdrStamina?.addEventListener('click', () => {
+    // Bottom-of-Page Settings Trigger & Settings Modal (Sound / Stamina / Reset Save)
+    document.getElementById('btn-open-settings')?.addEventListener('click', () => {
+      this.openSettingsModal();
+    });
+    document.getElementById('btn-settings-close')?.addEventListener('click', () => {
+      this.closeSettingsModal();
+    });
+    document.getElementById('btn-settings-done')?.addEventListener('click', () => {
+      this.closeSettingsModal();
+    });
+    document.getElementById('settings-modal')?.addEventListener('click', (ev) => {
+      if (ev.target === ev.currentTarget) {
+        this.closeSettingsModal();
+      }
+    });
+    document.getElementById('btn-settings-sound')?.addEventListener('click', () => {
+      this.toggleSoundEnabled(!this.settings.soundEnabled);
+    });
+    document.getElementById('btn-settings-stamina')?.addEventListener('click', () => {
       this.toggleStaminaModule(!this.settings.staminaEnabled);
     });
-    const squadStamina = document.getElementById('toggle-stamina-module') as HTMLInputElement | null;
-    squadStamina?.addEventListener('change', () => {
-      this.toggleStaminaModule(squadStamina.checked);
-    });
 
-    // Reset Save (2-click safe confirm)
-    const btnReset = document.getElementById('btn-reset-save');
+    // Reset Save (2-click safe confirm inside Settings Modal)
+    const btnReset = document.getElementById('btn-settings-reset');
     btnReset?.addEventListener('click', () => {
       if (!this.resetConfirmPending) {
         this.resetConfirmPending = true;
-        btnReset.textContent = '确认重置';
+        btnReset.textContent = '确认重置？';
         btnReset.classList.add('is-danger');
-        window.setTimeout(() => {
+        if (this.resetConfirmTimer !== null) window.clearTimeout(this.resetConfirmTimer);
+        this.resetConfirmTimer = window.setTimeout(() => {
           this.resetConfirmPending = false;
-          btnReset.textContent = '重置';
+          this.resetConfirmTimer = null;
+          btnReset.textContent = '重置存档';
           btnReset.classList.remove('is-danger');
-        }, 3000);
+        }, 3500);
         return;
       }
       this.resetConfirmPending = false;
-      btnReset.textContent = '重置';
+      if (this.resetConfirmTimer !== null) {
+        window.clearTimeout(this.resetConfirmTimer);
+        this.resetConfirmTimer = null;
+      }
+      btnReset.textContent = '重置存档';
       btnReset.classList.remove('is-danger');
+      this.closeSettingsModal();
       this.sound.stopAmbience();
       try {
         localStorage.removeItem(STORAGE_KEY);
@@ -840,13 +899,16 @@ class FootballManagerApp {
         // ignore storage errors under strict file:// origins
       }
       this.season = createStarterClub();
+      this.navDots = { training: false, market: false, league: false };
+      this.saveNavDots();
       this.matchSession = null;
       this.activeTrial = null;
       this.lastPairPreviewKey = '';
+      this.squadSelectedId = null;
       this.syncDefaultTrainingSelections();
       this.saveSeason();
       this.refreshTrainingPreview(true);
-      this.switchView('training');
+      this.switchView('squad');
       this.showToast(`已开启全新随机存档：${this.season.clubName}！`);
     });
 
@@ -1105,6 +1167,57 @@ class FootballManagerApp {
     }
   }
 
+  private openSettingsModal(): void {
+    this.syncSettingsModalControls();
+    const modal = document.getElementById('settings-modal');
+    if (modal) modal.hidden = false;
+  }
+
+  private closeSettingsModal(): void {
+    const modal = document.getElementById('settings-modal');
+    if (modal) modal.hidden = true;
+    this.resetConfirmPending = false;
+    if (this.resetConfirmTimer !== null) {
+      window.clearTimeout(this.resetConfirmTimer);
+      this.resetConfirmTimer = null;
+    }
+    const btnReset = document.getElementById('btn-settings-reset');
+    if (btnReset) {
+      btnReset.textContent = '重置存档';
+      btnReset.classList.remove('is-danger');
+    }
+  }
+
+  private syncSettingsModalControls(): void {
+    const soundBtn = document.getElementById('btn-settings-sound');
+    if (soundBtn) {
+      soundBtn.textContent = this.settings.soundEnabled ? '开' : '关';
+      soundBtn.classList.toggle('is-on', this.settings.soundEnabled);
+      soundBtn.setAttribute('aria-checked', String(this.settings.soundEnabled));
+    }
+    const stamBtn = document.getElementById('btn-settings-stamina');
+    if (stamBtn) {
+      stamBtn.textContent = this.settings.staminaEnabled ? '开' : '关';
+      stamBtn.classList.toggle('is-on', this.settings.staminaEnabled);
+      stamBtn.setAttribute('aria-checked', String(this.settings.staminaEnabled));
+    }
+  }
+
+  private isUntrainedNewArrival(p: Player): boolean {
+    return (
+      p.position === 'OUTFIELD' &&
+      p.skills != null &&
+      p.skills.dribbleBeat === 0 &&
+      p.skills.wallPass === 0
+    );
+  }
+
+  private renderNewArrivalPillHtml(p: Player): string {
+    return this.isUntrainedNewArrival(p)
+      ? `<span class="new-arrival-pill" title="新援刚入队，过人、二过一与队友默契均从 0 起步，建议安排至训练场">新援 · 0基础待训</span>`
+      : '';
+  }
+
   private toggleSoundEnabled(enabled: boolean): void {
     this.settings.soundEnabled = enabled;
     this.saveSettings();
@@ -1115,6 +1228,7 @@ class FootballManagerApp {
     }
     this.renderHeader();
     this.renderMatchHeader();
+    this.syncSettingsModalControls();
     this.showToast(enabled ? '比赛音效已开启' : '比赛音效已静音');
   }
 
@@ -1149,6 +1263,13 @@ class FootballManagerApp {
     }
 
     this.activeView = view;
+    if (view === 'training' || view === 'market' || view === 'league') {
+      if (this.navDots[view]) {
+        this.navDots[view] = false;
+        this.saveNavDots();
+      }
+    }
+    this.renderNavDots();
     if (view !== 'match') {
       this.sound.stopAmbience();
     } else if (this.matchSession && !this.matchSession.paused && !this.matchSession.state.finished) {
@@ -1264,19 +1385,8 @@ class FootballManagerApp {
       coinsEl.classList.toggle('text-danger', this.season.coins < 0);
     }
 
-    const soundBtn = document.getElementById('btn-sound-toggle');
-    if (soundBtn) {
-      soundBtn.textContent = `音效：${this.settings.soundEnabled ? '开' : '关'}`;
-      soundBtn.classList.toggle('is-on', this.settings.soundEnabled);
-    }
-
-    const stamBtn = document.getElementById('btn-stamina-toggle');
-    if (stamBtn) {
-      stamBtn.textContent = `体能：${this.settings.staminaEnabled ? '开' : '关'}`;
-      stamBtn.classList.toggle('is-on', this.settings.staminaEnabled);
-    }
-    const squadToggle = document.getElementById('toggle-stamina-module') as HTMLInputElement | null;
-    if (squadToggle) squadToggle.checked = this.settings.staminaEnabled;
+    this.syncSettingsModalControls();
+    this.renderNavDots();
   }
 
   // --------------------------------------------------------------------------
@@ -1508,6 +1618,7 @@ class FootballManagerApp {
         opts.slotStatus === 'WAITING_PARTNER');
     const titleAttr = opts.slotReason ? `title="${opts.slotReason}"` : '';
     const quickMoveHtml = this.renderMobileQuickMoveHtml(p, zone);
+    const newArrivalPill = this.renderNewArrivalPillHtml(p);
 
     if (zone === 'team') {
       const statusPill = this.renderSlotStatusPillHtml(opts.slotStatus, true);
@@ -1522,7 +1633,7 @@ class FootballManagerApp {
             </span>
           </div>
           <div class="drag-card-meta">
-            ${statusPill || renderSchoolBadgeHtml(p.brainSpecies)}
+            ${statusPill || newArrivalPill || renderSchoolBadgeHtml(p.brainSpecies)}
             ${
               this.settings.staminaEnabled
                 ? `<span class="stamina-mini">
@@ -1538,6 +1649,10 @@ class FootballManagerApp {
     }
 
     const statusPill = this.renderSlotStatusPillHtml(opts.slotStatus, false);
+    const badgeRowHtml =
+      statusPill || newArrivalPill
+        ? `<div class="card-status-row">${statusPill}${newArrivalPill}</div>`
+        : '';
     return `
       <div class="drag-player-card ${isCompact ? 'drag-player-card--compact' : ''} ${inspected ? 'is-inspected' : ''} ${isInactive ? 'is-slot-inactive' : ''}" draggable="true" data-drag-player="${p.id}" data-player-zone="${zone}" data-slot-status="${opts.slotStatus ?? 'ACTIVE'}" ${titleAttr}>
         <div class="drag-card-top">
@@ -1565,7 +1680,7 @@ class FootballManagerApp {
               : `<span class="stamina-pct num text-muted">评 ${getPlayerOverall(p)}</span>`
           }
         </div>
-        ${statusPill}
+        ${badgeRowHtml}
         ${opts.extraHtml ?? ''}
         ${quickMoveHtml}
       </div>
@@ -2704,6 +2819,28 @@ class FootballManagerApp {
       const lm = sess.ladderMeta;
       const deltaSign = lm.eloDelta >= 0 ? '+' : '';
       const eloBadge = `Elo ${deltaSign}${Math.round(lm.eloDelta)}`;
+      if (isWin) {
+        this.navDots.league = true;
+        this.saveNavDots();
+        this.renderNavDots();
+      } else if (!isDraw) {
+        this.navDots.training = true;
+        this.navDots.market = true;
+        this.saveNavDots();
+        this.renderNavDots();
+      }
+      const coachGuideHtml = isWin
+        ? `<div class="settle-coach-guide is-win">状态火热！全服天梯积分有增有减，去「联赛天梯」挑战真人冲榜吧！</div>`
+        : !isDraw
+          ? `<div class="settle-coach-guide is-loss">遇到强敌了？去「训练场」打磨过人/二过一与阵型，或去「转会市场」签下强援补齐短板！</div>`
+          : '';
+      const lossSecondaryHtml =
+        !isWin && !isDraw
+          ? `<div class="settle-secondary-actions">
+               <button id="btn-ladder-go-training" class="btn-secondary" type="button">去训练场提升</button>
+               <button id="btn-ladder-go-market" class="btn-secondary" type="button">去转会市场找人</button>
+             </div>`
+          : '';
       overlay.innerHTML = `
         <div class="settlement-card ${stateCls}">
           <div class="settle-hero">
@@ -2732,7 +2869,9 @@ class FootballManagerApp {
                 <span class="num text-sec">完全一致（${lm.authoritative.homeScore} : ${lm.authoritative.awayScore}）</span>
               </div>
             </div>
+            ${coachGuideHtml}
             <button id="btn-ladder-return" class="btn-primary-cta" type="button">返回全服天梯榜</button>
+            ${lossSecondaryHtml}
           </div>
         </div>
       `;
@@ -2743,6 +2882,16 @@ class FootballManagerApp {
         this.leagueSubTab = 'online';
         void this.fetchLadderStandings(true);
         this.switchView('league');
+      });
+      document.getElementById('btn-ladder-go-training')?.addEventListener('click', () => {
+        this.matchSession = null;
+        overlay.hidden = true;
+        this.switchView('training');
+      });
+      document.getElementById('btn-ladder-go-market')?.addEventListener('click', () => {
+        this.matchSession = null;
+        overlay.hidden = true;
+        this.switchView('market');
       });
       return;
     }
@@ -2789,6 +2938,37 @@ class FootballManagerApp {
     const prizeDetail = `${isWin ? '胜场' : isDraw ? '平局' : '参赛'} ¥${matchPrize}${goalBonus > 0 ? ` + 进球 ¥${goalBonus}` : ''} + 赞助 ¥${sponsor}`;
     const heroSub = `${DIVISION_NAMES[div]} · 第 ${this.season.week} 轮 · ${userIsHome ? '主场' : '客场'}完赛${isWin && userGA === 0 ? ' · 零封对手' : ''}`;
 
+    if (isWin) {
+      this.navDots.league = true;
+      this.saveNavDots();
+      this.renderNavDots();
+    } else if (!isDraw) {
+      this.navDots.training = true;
+      this.navDots.market = true;
+      this.saveNavDots();
+      this.renderNavDots();
+    }
+
+    const isSeasonEnd = this.season.week >= LEAGUE_ROUNDS_PER_SEASON;
+    const coachGuideHtml = isWin
+      ? `<div class="settle-coach-guide is-win">状态火热！全服天梯积分有增有减，去「联赛天梯」挑战真人冲榜吧！</div>`
+      : !isDraw
+        ? `<div class="settle-coach-guide is-loss">遇到强敌了？去「训练场」打磨过人/二过一与阵型，或去「转会市场」签下强援补齐短板！</div>`
+        : '';
+
+    const secondaryActionsHtml = isSeasonEnd
+      ? ''
+      : isWin
+        ? `<div class="settle-secondary-actions settle-secondary-actions--single">
+             <button id="btn-settle-go-league" class="btn-secondary" type="button">结算并去冲天梯</button>
+           </div>`
+        : !isDraw
+          ? `<div class="settle-secondary-actions">
+               <button id="btn-settle-go-training" class="btn-secondary" type="button">去训练场提升</button>
+               <button id="btn-settle-go-market" class="btn-secondary" type="button">去转会市场找人</button>
+             </div>`
+          : '';
+
     overlay.innerHTML = `
       <div class="settlement-card ${stateCls}">
         <div class="settle-hero">
@@ -2821,13 +3001,15 @@ class FootballManagerApp {
               <span class="text-gold">默契 +2%~8% · 自动沿用</span>
             </div>
           </div>
-          <button id="btn-settle-week" class="btn-primary-cta" type="button">${this.season.week >= LEAGUE_ROUNDS_PER_SEASON ? '结算本轮 · 进入休赛期' : '结算本轮 · 进入下一轮训练'}</button>
+          ${coachGuideHtml}
+          <button id="btn-settle-week" class="btn-primary-cta" type="button">${isSeasonEnd ? '结算本轮 · 进入休赛期' : '结算本轮 · 备战下一轮'}</button>
+          ${secondaryActionsHtml}
         </div>
       </div>
     `;
     overlay.hidden = false;
 
-    document.getElementById('btn-settle-week')?.addEventListener('click', () => {
+    const finalizeLeagueSettlement = (destView: NavViewId, openOnlineLadder = false): void => {
       if (sess.settled) return;
       sess.settled = true;
       const settled = settleWeekAndAdvance(
@@ -2853,10 +3035,27 @@ class FootballManagerApp {
       }
       this.lastPairPreviewKey = '';
       this.refreshTrainingPreview(true);
-      this.switchView(this.season.phase === 'OFFSEASON' ? 'league' : 'training');
+      const nextView: NavViewId = this.season.phase === 'OFFSEASON' ? 'league' : destView;
+      if (openOnlineLadder && nextView === 'league' && this.isOnlineRuntime() && this.season.phase !== 'OFFSEASON') {
+        this.leagueSubTab = 'online';
+      }
+      this.switchView(nextView);
       if (shouldPromptClubRename(this.season)) {
         this.openClubRenameModal(true);
       }
+    };
+
+    document.getElementById('btn-settle-week')?.addEventListener('click', () => {
+      finalizeLeagueSettlement('squad', false);
+    });
+    document.getElementById('btn-settle-go-league')?.addEventListener('click', () => {
+      finalizeLeagueSettlement('league', true);
+    });
+    document.getElementById('btn-settle-go-training')?.addEventListener('click', () => {
+      finalizeLeagueSettlement('training', false);
+    });
+    document.getElementById('btn-settle-go-market')?.addEventListener('click', () => {
+      finalizeLeagueSettlement('market', false);
     });
   }
 
@@ -3634,6 +3833,7 @@ class FootballManagerApp {
       const role = p.position === 'GK' ? 'GK' : '替补';
       const sel = p.id === this.squadSelectedId;
       const stam = Math.round(p.preMatchFitness * 100);
+      const newArrivalPill = this.renderNewArrivalPillHtml(p);
       return `
         <div class="squad-bench-card ${sel ? 'is-selected' : ''}" data-squad-card="${p.id}">
           <div class="roster-row-top">
@@ -3653,13 +3853,25 @@ class FootballManagerApp {
                 : `<span class="text-muted num">¥${p.weeklyWage}/周</span>`
             }
           </div>
+          ${newArrivalPill}
         </div>
       `;
     };
 
     if (board) {
       const pitchSvg = this.renderSquadTacticalPitchSvg(starters, curForm, curMent);
+      const showFirstMatchGuide = this.season.matchesCompleted === 0 && this.season.phase !== 'OFFSEASON';
+      const baseMasteryPct = Math.round((this.season.formationMastery['1-2-1'] ?? 0.68) * 100);
+      const onboardingBannerHtml = showFirstMatchGuide
+        ? `
+          <div id="squad-onboarding-banner" class="squad-onboarding-banner">
+            <span class="onboarding-badge">首战指引</span>
+            <span class="onboarding-text">初始阵容已完成基础磨合（1-2-1 熟练度 ${baseMasteryPct}% · 主力默契 Lv.3），挑好阵型与攻防策略后，直接点「确认阵容战术 · 立即开赛」开踢首战！</span>
+          </div>
+        `
+        : '';
       board.innerHTML = `
+        ${onboardingBannerHtml}
         <div>
           <div class="section-head" style="margin-bottom:6px">
             <h3 class="section-title">攻防策略（全 4 种 AI 流派统一遵循阵型纪律）</h3>
@@ -3729,6 +3941,7 @@ class FootballManagerApp {
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <span class="text-muted" style="font-size:11.5px">${selPlayer.age} 岁 · 合同 ¥${selPlayer.contractValue} · 周薪 ¥${selPlayer.weeklyWage}</span>
+          ${this.renderNewArrivalPillHtml(selPlayer)}
           ${this.renderSkillPillsHtml(selPlayer)}
         </div>
         <div id="squad-radar-box" class="radar-mount"></div>
@@ -3959,6 +4172,11 @@ class FootballManagerApp {
                 <span class="num text-muted">预算 ${getPlayerStatSum(p)}</span>
               </div>
               <div class="radar-mount">${radarSvg}</div>
+              ${
+                p.position === 'OUTFIELD'
+                  ? `<div class="market-zero-note">入队后需从 0 磨合过人/二过一与默契</div>`
+                  : `<div class="market-zero-note">新援门将 · 入队后可进专项/合练场提升</div>`
+              }
               <div class="roster-row-bottom">
                 <span class="text-muted">转会费 <strong class="num text-ink">¥${p.contractValue}</strong></span>
                 <span class="text-muted">周薪 <strong class="num">¥${p.weeklyWage}</strong></span>

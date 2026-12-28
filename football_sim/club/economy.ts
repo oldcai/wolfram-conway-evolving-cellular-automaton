@@ -512,6 +512,8 @@ export function signMarketPlayer(
   const next = cloneFullState(state);
   const signed = next.market.listings.splice(idx, 1)[0];
   signed.preMatchFitness = 1.0;
+  // New transfer signings start untrained (0 skills & 0 pair chemistry with squad)
+  signed.skills = { dribbleBeat: 0, wallPass: 0 };
   next.coins -= signed.contractValue;
   next.roster.push(signed);
   next.bench.push(signed.id);

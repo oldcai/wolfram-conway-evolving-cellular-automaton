@@ -64,7 +64,13 @@ import {
   setSoloPlayerFocus,
   setTeamTrainingFormation,
 } from '../club/training';
-import type { BrainSpeciesId, MatchEvent, Player, TrainingConfig } from '../engine/types';
+import {
+  type BrainSpeciesId,
+  type MatchEvent,
+  type Player,
+  type TrainingConfig,
+  getPairChem,
+} from '../engine/types';
 
 describe('M3/M4 — Asymmetric Player Generator & Career Invariants', () => {
   test('Zero hexagon warriors across 200 generated players (all 4 tiers, Outfield & GK)', () => {
@@ -954,22 +960,60 @@ describe('M3+ — Persistent Spatial Drag-and-Drop DailyTrainingPlan', () => {
     const cfg: TrainingConfig = { weeklySlots: 2, fitnessCostEnabled: true };
     let state = createStarterClub(2026);
 
-    // Every generated player carries realistic skills within [0.15, 0.60]
+    // Every generated starter carries realistic skills; new market listings start at 0!
     for (const p of state.roster) {
       expect(typeof p.skills?.dribbleBeat).toBe('number');
       expect(typeof p.skills?.wallPass).toBe('number');
       if (p.position === 'GK') {
         expect(p.skills!.dribbleBeat).toBe(0.15);
         expect(p.skills!.wallPass).toBe(0.20);
+      } else if (['ms_cb_04', 'ms_lw_07', 'ms_cm_08', 'ms_st_09'].includes(p.id)) {
+        expect(p.skills!.dribbleBeat).toBeGreaterThanOrEqual(0.44);
+        expect(p.skills!.dribbleBeat).toBeLessThanOrEqual(0.62);
+        expect(p.skills!.wallPass).toBeGreaterThanOrEqual(0.42);
+        expect(p.skills!.wallPass).toBeLessThanOrEqual(0.58);
       } else {
-        expect(p.skills!.dribbleBeat).toBeGreaterThanOrEqual(0.20);
-        expect(p.skills!.dribbleBeat).toBeLessThanOrEqual(0.60);
-        expect(p.skills!.wallPass).toBeGreaterThanOrEqual(0.20);
-        expect(p.skills!.wallPass).toBeLessThanOrEqual(0.60);
+        expect(p.skills!.dribbleBeat).toBeGreaterThanOrEqual(0.32);
+        expect(p.skills!.dribbleBeat).toBeLessThanOrEqual(0.46);
+        expect(p.skills!.wallPass).toBeGreaterThanOrEqual(0.32);
+        expect(p.skills!.wallPass).toBeLessThanOrEqual(0.46);
       }
       expect(getSkillLevel(p.skills!.dribbleBeat)).toBeGreaterThanOrEqual(1);
       expect(getSkillLevel(p.skills!.dribbleBeat)).toBeLessThanOrEqual(5);
     }
+
+    // Battle-ready starter formation mastery & pair chemistry baseline
+    expect(state.formationMastery['1-2-1']).toBeGreaterThanOrEqual(0.65);
+    expect(getPairChem(state.pairChemistry, 'ms_lw_07', 'ms_st_09')).toBeGreaterThanOrEqual(0.40);
+    expect(getPairChem(state.pairChemistry, 'ms_cm_08', 'ms_st_09')).toBeGreaterThanOrEqual(0.40);
+    expect(getPairChem(state.pairChemistry, 'ms_lw_07', 'ms_cm_08')).toBeGreaterThanOrEqual(0.40);
+
+    // Transfer market listings & newly signed players start from exact 0 skills and 0 pair chemistry
+    for (const listing of state.market.listings) {
+      expect(listing.skills).toEqual({ dribbleBeat: 0, wallPass: 0 });
+    }
+    const targetSign = state.market.listings[0];
+    const signedRes = signMarketPlayer(state, targetSign.id);
+    expect(signedRes.ok).toBe(true);
+    const signedPlayer = signedRes.state.roster.find((p) => p.id === targetSign.id)!;
+    expect(signedPlayer.skills).toEqual({ dribbleBeat: 0, wallPass: 0 });
+    for (const mate of state.roster) {
+      expect(getPairChem(signedRes.state.pairChemistry, signedPlayer.id, mate.id)).toBe(0);
+    }
+    // AI rival clubs keep normal realistic skills
+    for (const ai of state.aiClubs) {
+      for (const p of ai.roster) {
+        if (p.position === 'OUTFIELD') {
+          expect(p.skills!.dribbleBeat).toBeGreaterThanOrEqual(0.20);
+        }
+      }
+    }
+    // deserializeSeasonState preserves exact 0 skills without overwriting them with defaults!
+    const roundTripped = deserializeSeasonState(serializeSeasonState(signedRes.state));
+    expect(roundTripped.roster.find((p) => p.id === targetSign.id)!.skills).toEqual({
+      dribbleBeat: 0,
+      wallPass: 0,
+    });
 
     // Legacy save lacking skills is safely backfilled on deserialize
     const rawNoSkills = JSON.parse(serializeSeasonState(state));

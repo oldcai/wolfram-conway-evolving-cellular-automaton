@@ -705,6 +705,7 @@ export interface GeneratePlayerOptions {
   scouted?: boolean;
   academyRescue?: boolean;
   styleOverride?: Partial<PlaystyleZ>;
+  skillsOverride?: PlayerSkills;
   usedNames?: Set<string>;
 }
 
@@ -735,7 +736,7 @@ export function generatePlayer(rng: ClubRng, opts: GeneratePlayerOptions): Playe
       initialBudget: spec.budget,
       archetypeTag: arch.tag,
       brainSpecies: species,
-      skills: { dribbleBeat: 0.15, wallPass: 0.20 },
+      skills: opts.skillsOverride ? { ...opts.skillsOverride } : { dribbleBeat: 0.15, wallPass: 0.20 },
       careerGrowthUsed: 0,
       careerDecline: 0,
       preMatchFitness: 1.0,
@@ -762,10 +763,15 @@ export function generatePlayer(rng: ClubRng, opts: GeneratePlayerOptions): Playe
     ...opts.styleOverride,
   };
 
-  const skills: PlayerSkills = {
-    dribbleBeat: +clamp(arch.skillsBase.dribbleBeat + rng.float(-0.04, 0.04), 0.20, 0.60).toFixed(3),
-    wallPass: +clamp(arch.skillsBase.wallPass + rng.float(-0.04, 0.04), 0.20, 0.60).toFixed(3),
-  };
+  const skills: PlayerSkills = opts.skillsOverride
+    ? {
+        dribbleBeat: clamp(opts.skillsOverride.dribbleBeat, 0, 1),
+        wallPass: clamp(opts.skillsOverride.wallPass, 0, 1),
+      }
+    : {
+        dribbleBeat: +clamp(arch.skillsBase.dribbleBeat + rng.float(-0.04, 0.04), 0.20, 0.60).toFixed(3),
+        wallPass: +clamp(arch.skillsBase.wallPass + rng.float(-0.04, 0.04), 0.20, 0.60).toFixed(3),
+      };
 
   return {
     id: opts.id,
@@ -808,6 +814,7 @@ export function generateAcademyRescuePlayer(
     age: rng.int(18, 20),
     scouted: true,
     academyRescue: true,
+    skillsOverride: { dribbleBeat: 0, wallPass: 0 },
   });
 }
 
@@ -1033,6 +1040,7 @@ export function buildMarketPool(
         tier,
         brainSpecies: species,
         scouted: false,
+        skillsOverride: { dribbleBeat: 0, wallPass: 0 },
         usedNames,
       })
     );
@@ -1140,6 +1148,10 @@ export function createStarterClub(seed?: number): ClubSeasonState {
     brainSpecies: 'sparse_growth_rnn',
     archetypeTag: '重型中卫',
     age: 25,
+    skillsOverride: {
+      dribbleBeat: +clamp(0.46 + rng.float(-0.02, 0.04), 0.44, 0.62).toFixed(3),
+      wallPass: +clamp(0.46 + rng.float(-0.02, 0.04), 0.42, 0.58).toFixed(3),
+    },
     usedNames: usedPlayerNames,
   });
   const lw07 = generatePlayer(rng, {
@@ -1149,6 +1161,10 @@ export function createStarterClub(seed?: number): ClubSeasonState {
     brainSpecies: 'cmaes_linear',
     archetypeTag: '爆发边锋',
     age: 21,
+    skillsOverride: {
+      dribbleBeat: +clamp(0.58 + rng.float(-0.03, 0.04), 0.44, 0.62).toFixed(3),
+      wallPass: +clamp(0.48 + rng.float(-0.03, 0.04), 0.42, 0.58).toFixed(3),
+    },
     usedNames: usedPlayerNames,
   });
   const cm08 = generatePlayer(rng, {
@@ -1158,6 +1174,10 @@ export function createStarterClub(seed?: number): ClubSeasonState {
     brainSpecies: 'cmaes_linear',
     archetypeTag: '节拍中场',
     age: 23,
+    skillsOverride: {
+      dribbleBeat: +clamp(0.48 + rng.float(-0.03, 0.04), 0.44, 0.62).toFixed(3),
+      wallPass: +clamp(0.56 + rng.float(-0.02, 0.02), 0.42, 0.58).toFixed(3),
+    },
     usedNames: usedPlayerNames,
   });
   const st09 = generatePlayer(rng, {
@@ -1167,10 +1187,14 @@ export function createStarterClub(seed?: number): ClubSeasonState {
     brainSpecies: 'nca_local_field',
     archetypeTag: '独狼射手',
     age: 22,
+    skillsOverride: {
+      dribbleBeat: +clamp(0.54 + rng.float(-0.03, 0.04), 0.44, 0.62).toFixed(3),
+      wallPass: +clamp(0.44 + rng.float(-0.02, 0.04), 0.42, 0.58).toFixed(3),
+    },
     usedNames: usedPlayerNames,
   });
 
-  // 3 bench players spanning species + backup GK
+  // 3 bench players spanning species + backup GK (ready to rotate)
   const gk12 = generatePlayer(rng, {
     id: 'ms_gk_12',
     position: 'GK',
@@ -1187,6 +1211,10 @@ export function createStarterClub(seed?: number): ClubSeasonState {
     brainSpecies: 'nca_local_field',
     archetypeTag: '永动机',
     age: 20,
+    skillsOverride: {
+      dribbleBeat: +clamp(0.36 + rng.float(-0.03, 0.04), 0.32, 0.46).toFixed(3),
+      wallPass: +clamp(0.40 + rng.float(-0.03, 0.04), 0.32, 0.46).toFixed(3),
+    },
     usedNames: usedPlayerNames,
   });
   const fw11 = generatePlayer(rng, {
@@ -1196,6 +1224,10 @@ export function createStarterClub(seed?: number): ClubSeasonState {
     brainSpecies: 'sparse_growth_rnn',
     archetypeTag: '抢点射手',
     age: 19,
+    skillsOverride: {
+      dribbleBeat: +clamp(0.38 + rng.float(-0.03, 0.04), 0.32, 0.46).toFixed(3),
+      wallPass: +clamp(0.38 + rng.float(-0.03, 0.04), 0.32, 0.46).toFixed(3),
+    },
     usedNames: usedPlayerNames,
   });
 
@@ -1292,9 +1324,11 @@ export function createStarterClub(seed?: number): ClubSeasonState {
   ];
 
   const pairChemistry: Record<string, number> = {
-    [pairChemKey(lw07.id, st09.id)]: 0.22,
-    [pairChemKey(cm08.id, st09.id)]: 0.18,
-    [pairChemKey(lw07.id, cm08.id)]: 0.15,
+    [pairChemKey(lw07.id, st09.id)]: 0.58, // Lv.3
+    [pairChemKey(cm08.id, st09.id)]: 0.46, // Lv.3
+    [pairChemKey(lw07.id, cm08.id)]: 0.42, // Lv.3
+    [pairChemKey(cb04.id, cm08.id)]: 0.36, // Lv.2
+    [pairChemKey(cb04.id, lw07.id)]: 0.28, // Lv.2
   };
 
   const weeklyWageLiability = roster.reduce((sum, p) => sum + p.weeklyWage, 0);
@@ -1326,10 +1360,10 @@ export function createStarterClub(seed?: number): ClubSeasonState {
     bench,
     pairChemistry,
     formationMastery: {
-      '1-2-1': 0.35,
-      '2-2': 0.15,
-      '2-1-1': 0.15,
-      '3-1': 0.15,
+      '1-2-1': 0.68,
+      '2-2': 0.45,
+      '2-1-1': 0.30,
+      '3-1': 0.30,
     },
     market: {
       listings: buildMarketPool(rng, 1, 1, 3, 5, null, usedPlayerNames),

@@ -65,12 +65,16 @@
         <circle cx="11" cy="11" r="9.6" fill="#2D2514" stroke="#EAB348" stroke-width="1.5" />
         <text x="11" y="15.2" text-anchor="middle" font-family="'DIN Alternate','SF Pro Display',sans-serif" font-size="11.5" font-weight="700" fill="#EAB348">¥</text>
       </symbol>
+      <symbol id="icon-settings" viewBox="0 0 20 20">
+        <circle cx="10" cy="10" r="3.1" fill="none" stroke="currentColor" stroke-width="1.7" />
+        <path d="M10 2.3v2.1M10 15.6v2.1M2.3 10h2.1M15.6 10h2.1M4.55 4.55l1.5 1.5M13.95 13.95l1.5 1.5M15.45 4.55l-1.5 1.5M6.05 13.95l-1.5 1.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+      </symbol>
     </defs>
   </svg>
 
-  <div id="app" class="app-shell" data-view="training">
+  <div id="app" class="app-shell" data-view="squad">
     <!-- =================================================================== -->
-    <!-- TOP GLOBAL CLUB HEADER (Visible on Training / Squad / Market / League) -->
+    <!-- TOP GLOBAL CLUB HEADER (Visible on Squad / Training / Market / League) -->
     <!-- =================================================================== -->
     <header id="club-header" class="club-header">
       <div class="header-club">
@@ -86,12 +90,19 @@
       <div class="header-divider" aria-hidden="true"></div>
 
       <nav class="main-nav" role="tablist" aria-label="主功能导航">
-        <button class="nav-tab is-active" role="tab" aria-selected="true" data-nav="training">训练场</button>
-        <button class="nav-tab" role="tab" aria-selected="false" data-nav="squad">阵容战术</button>
-        <button class="nav-tab" role="tab" aria-selected="false" data-nav="market">转会市场</button>
+        <button class="nav-tab is-active" role="tab" aria-selected="true" data-nav="squad">阵容战术</button>
+        <button class="nav-tab" role="tab" aria-selected="false" data-nav="training">
+          <span>训练场</span>
+          <span class="nav-dot" data-nav-dot="training" hidden aria-hidden="true"></span>
+        </button>
+        <button class="nav-tab" role="tab" aria-selected="false" data-nav="market">
+          <span>转会市场</span>
+          <span class="nav-dot" data-nav-dot="market" hidden aria-hidden="true"></span>
+        </button>
         <button class="nav-tab nav-tab--ladder" role="tab" aria-selected="false" data-nav="league">
           <span>联赛天梯</span>
           <span id="hdr-ladder-rank" class="nav-rank-pill num">#8</span>
+          <span class="nav-dot" data-nav-dot="league" hidden aria-hidden="true"></span>
         </button>
       </nav>
 
@@ -120,12 +131,6 @@
             <span class="telemetry-label">俱乐部金币</span>
             <strong id="hdr-coins" class="telemetry-coins-val num">¥ 2,000</strong>
           </div>
-        </div>
-
-        <div class="telemetry-item telemetry-controls">
-          <button id="btn-sound-toggle" class="hdr-chip-btn is-on" type="button" title="开关比赛现场音效与环境声">音效：开</button>
-          <button id="btn-stamina-toggle" class="hdr-chip-btn is-on" type="button" title="切换比赛与训练的体力损耗模块">体能：开</button>
-          <button id="btn-reset-save" class="hdr-chip-btn" type="button" title="重置存档并随机新开档">重置</button>
         </div>
       </div>
     </header>
@@ -210,7 +215,7 @@
     <!-- =================================================================== -->
     <main class="workspace">
       <!-- 1. SPATIAL DRAG-AND-DROP TRAINING BOARD (All 4 Zones Visible Simultaneously) -->
-      <section id="view-training" class="view view-training is-active" aria-label="训练场">
+      <section id="view-training" class="view view-training" hidden aria-label="训练场">
         <!-- Left Column: Rest & Recovery Drop-Zone -->
         <aside id="zone-rest" class="panel training-rest-panel drop-zone" data-drop-zone="rest">
           <div class="panel-head">
@@ -346,11 +351,13 @@
 
             <div id="prematch-tactics-strip" class="prematch-tactics-strip"></div>
 
-            <button id="btn-start-training" class="btn-primary-cta" type="button">
-              <span id="btn-start-training-label">确认今日训练 · 立即开赛</span>
-              <svg width="14" height="14" aria-hidden="true"><use href="#icon-play"></use></svg>
-            </button>
-            <div id="training-cta-footnote" class="cta-footnote">自动结算所有已分配场地并进入本轮 5v5 联赛</div>
+            <div class="training-kickoff-footer">
+              <button id="btn-start-training" class="btn-primary-cta" type="button">
+                <span id="btn-start-training-label">确认今日训练 · 立即开赛</span>
+                <svg width="14" height="14" aria-hidden="true"><use href="#icon-play"></use></svg>
+              </button>
+              <div id="training-cta-footnote" class="cta-footnote">自动结算所有已分配场地并进入本轮 5v5 联赛</div>
+            </div>
           </div>
         </aside>
       </section>
@@ -437,8 +444,8 @@
         </footer>
       </section>
 
-      <!-- 3. SQUAD & TACTICS VIEW -->
-      <section id="view-squad" class="view view-squad" hidden aria-label="阵容战术">
+      <!-- 3. SQUAD & TACTICS VIEW (Default Landing View) -->
+      <section id="view-squad" class="view view-squad is-active" aria-label="阵容战术">
         <div class="panel squad-main-panel">
           <div class="panel-head">
             <h2 class="panel-title">阵型与首发编排</h2>
@@ -449,11 +456,7 @@
         </div>
         <aside class="panel squad-inspector-panel">
           <div class="panel-head">
-            <h2 class="panel-title">球员档案与设置</h2>
-            <label class="toggle-inline">
-              <input id="toggle-stamina-module" type="checkbox" checked />
-              <span>启用体力损耗模块</span>
-            </label>
+            <h2 class="panel-title">球员档案与流派</h2>
           </div>
           <div class="panel-sep"></div>
           <div id="squad-inspector-mount" class="squad-inspector-mount"></div>
@@ -533,6 +536,60 @@
         </aside>
       </section>
     </main>
+
+    <!-- Quiet Bottom-of-Page Utility Footer (Naturally Scrolls at Bottom; Never Fixed Over Content) -->
+    <footer id="app-footer" class="app-footer">
+      <span class="app-footer-brand">5v5 AI 足球经理 · 60Hz 统一物理引擎</span>
+      <button id="btn-open-settings" class="settings-trigger-btn" type="button" aria-haspopup="dialog">
+        <svg width="14" height="14" aria-hidden="true"><use href="#icon-settings"></use></svg>
+        <span>设置</span>
+      </button>
+    </footer>
+
+    <!-- Quiet Game Settings Modal (Sound / Stamina System / Reset Save) -->
+    <div id="settings-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+      <div class="modal-card settings-modal-card">
+        <div class="settings-modal-head">
+          <div class="settings-modal-title-wrap">
+            <svg width="18" height="18" aria-hidden="true"><use href="#icon-settings"></use></svg>
+            <h3 id="settings-modal-title" class="panel-title">游戏设置</h3>
+          </div>
+          <button id="btn-settings-close" class="card-remove-btn settings-close-btn" type="button" aria-label="关闭游戏设置">
+            <svg width="13" height="13" aria-hidden="true"><use href="#icon-close"></use></svg>
+          </button>
+        </div>
+
+        <div class="settings-list">
+          <div class="settings-row">
+            <div class="settings-row-info">
+              <strong class="settings-row-title">比赛音效</strong>
+              <span class="settings-row-desc">开关开球哨、进球欢呼、扑救与球场环境声</span>
+            </div>
+            <button id="btn-settings-sound" class="settings-toggle-btn is-on" type="button" role="switch" aria-checked="true">开</button>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-row-info">
+              <strong class="settings-row-title">体能损耗系统</strong>
+              <span class="settings-row-desc">开启后比赛冲刺与日常训练消耗体能，休整可恢复</span>
+            </div>
+            <button id="btn-settings-stamina" class="settings-toggle-btn is-on" type="button" role="switch" aria-checked="true">开</button>
+          </div>
+
+          <div class="settings-row settings-row--danger">
+            <div class="settings-row-info">
+              <strong class="settings-row-title">重置存档</strong>
+              <span class="settings-row-desc">清空当前俱乐部进度并随机生成一支新战队</span>
+            </div>
+            <button id="btn-settings-reset" class="settings-reset-btn" type="button">重置存档</button>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button id="btn-settings-done" class="btn-secondary" type="button">完成</button>
+        </div>
+      </div>
+    </div>
 
     <!-- Club Rename Onboarding & Anytime Rename Modal -->
     <div id="club-rename-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="rename-modal-title">
