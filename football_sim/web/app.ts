@@ -528,7 +528,11 @@ class FootballManagerApp {
       this.resetConfirmPending = false;
       btnReset.textContent = '重置存档';
       btnReset.classList.remove('is-danger');
-      localStorage.removeItem(STORAGE_KEY);
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch {
+        // ignore storage errors under strict file:// origins
+      }
       this.season = createStarterClub(2026);
       this.matchSession = null;
       this.activeTrial = null;
