@@ -85,6 +85,18 @@
   box-sizing: border-box;
 }
 
+button,
+select,
+input,
+[role="button"] {
+  touch-action: manipulation;
+}
+
+.mobile-quick-move,
+.mobile-club-sub {
+  display: none;
+}
+
 [hidden] {
   display: none !important;
 }
@@ -4602,6 +4614,7 @@ body {
   .view-training {
     grid-template-columns: 280px 1fr;
     height: auto;
+    max-height: none;
   }
   .training-inspector-panel {
     grid-column: 1 / -1;
@@ -4618,6 +4631,1042 @@ body {
     width: 100%;
   }
   .market-grid {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ==========================================================================
+   TABLET & MOBILE RESPONSIVE SHELL (<= 960px / <= 860px / <= 640px)
+   Desktop (> 960px, 1280×800 & 1440×900) remains 100% unchanged above!
+   ========================================================================== */
+
+@media (max-width: 960px) {
+  html,
+  body {
+    height: auto;
+    min-height: 100%;
+    overflow-x: hidden;
+  }
+
+  .app-shell {
+    min-height: 100dvh;
+    overflow-x: clip;
+  }
+
+  .workspace {
+    padding: 12px 12px 24px;
+    overflow: visible;
+  }
+
+  .view-training,
+  .view-match,
+  .view-squad,
+  .view-market,
+  .view-league {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .panel {
+    flex: none;
+  }
+
+  /* Training Board: vertical thumb-friendly flow (Hero 2v2 -> Solo -> Team -> Rest -> Inspector/CTA) */
+  .view-training {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .spatial-board {
+    order: 1;
+    gap: 12px;
+  }
+
+  .training-rest-panel {
+    order: 2;
+  }
+
+  .training-inspector-panel {
+    order: 3;
+    overflow-y: visible;
+  }
+
+  .tactics-rec-bar {
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .tactics-rec-text {
+    white-space: normal;
+    line-height: 1.35;
+  }
+
+  .mini-action-btn {
+    height: 30px;
+    padding: 0 10px;
+    font-size: 11.5px;
+  }
+
+  .station-pair {
+    flex: none;
+  }
+
+  .pair-canvas-box {
+    flex: none;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    min-height: 205px;
+  }
+
+  .mini-play-btn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .spatial-bottom-row {
+    flex: none;
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .rest-card-list,
+  .solo-slots-grid,
+  .team-slots-grid,
+  .pair-assigned-slots.is-queued-multi {
+    overflow-y: visible;
+    max-height: none;
+  }
+
+  .solo-focus-select {
+    height: 34px;
+    font-size: 12px;
+  }
+
+  .team-form-pill {
+    height: 32px;
+    font-size: 11.5px;
+  }
+
+  .drag-player-card {
+    padding: 9px 10px;
+    gap: 6px;
+    cursor: pointer;
+  }
+
+  .card-remove-btn {
+    width: 28px;
+    height: 28px;
+  }
+
+  /* Mobile 1-tap Touch Quick-Move Strip inside inspected player cards */
+  .drag-player-card.is-inspected .mobile-quick-move {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 3px;
+    padding-top: 7px;
+    border-top: 1px dashed var(--border);
+  }
+
+  .quick-move-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .quick-move-btn {
+    appearance: none;
+    flex: 1;
+    height: 32px;
+    padding: 0 4px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--panel);
+    color: var(--ink);
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background var(--t-fast), border-color var(--t-fast);
+  }
+
+  .quick-move-btn:active:not(:disabled) {
+    background: var(--surface-hi);
+    border-color: var(--accent);
+  }
+
+  .quick-move-btn.is-current {
+    background: var(--accent-dim);
+    border-color: rgba(52, 211, 126, 0.72);
+    color: var(--accent-bright);
+    opacity: 0.95;
+  }
+
+  .quick-move-btn:disabled:not(.is-current) {
+    opacity: 0.34;
+    cursor: not-allowed;
+  }
+
+  .tactic-mini-pill {
+    height: 34px;
+    font-size: 11.5px;
+  }
+
+  .radar-mount svg {
+    max-width: 278px;
+  }
+
+  .btn-primary-cta {
+    min-height: 46px;
+    height: auto;
+    padding: 10px 16px;
+    font-size: 14.5px;
+  }
+
+  /* Match Day: Pitch -> Touchline Dock -> Event Timeline & Species Digest */
+  .view-match {
+    gap: 10px;
+  }
+
+  .match-upper {
+    display: contents;
+  }
+
+  .match-pitch-panel {
+    order: 1;
+    width: 100%;
+    aspect-ratio: 40 / 24;
+    min-height: 215px;
+  }
+
+  .touchline-dock {
+    order: 2;
+    height: auto;
+    grid-template-columns: 1fr;
+    padding: 12px;
+    gap: 12px;
+    overflow: visible;
+  }
+
+  .match-timeline-panel {
+    order: 3;
+  }
+
+  .timeline-list {
+    max-height: 280px;
+  }
+
+  /* Full-viewport fixed modal for Settlement Card so 220px mobile pitch never clips it */
+  .settlement-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    padding: 14px;
+    overflow-y: auto;
+  }
+
+  .settlement-card {
+    width: min(92vw, 480px);
+    margin: auto;
+  }
+
+  .formation-btn {
+    min-height: 44px;
+    padding: 6px 4px;
+  }
+
+  .mentality-btn {
+    min-height: 40px;
+    padding: 6px 4px;
+  }
+
+  .shout-card {
+    padding: 9px 8px;
+    gap: 5px;
+  }
+
+  .btn-sub-action {
+    height: 32px;
+    padding: 0 8px;
+  }
+
+  /* Squad & Tactics */
+  .view-squad {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .squad-board-mount,
+  .squad-inspector-mount {
+    overflow-y: visible;
+  }
+
+  .squad-pitch-svg {
+    height: auto;
+    aspect-ratio: 2 / 1;
+  }
+
+  /* Transfer Market */
+  .view-market {
+    flex-direction: column;
+  }
+
+  .market-panel {
+    overflow: visible;
+  }
+
+  .trial-stage {
+    grid-template-columns: 1fr;
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .trial-canvas-wrap {
+    height: auto;
+    aspect-ratio: 16 / 10;
+    min-height: 195px;
+  }
+
+  .market-grid {
+    overflow-y: visible;
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .market-sell-section {
+    max-height: none;
+  }
+
+  /* League & Online Ladder */
+  .view-league {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .table-wrap--grow,
+  .fixtures-wrap,
+  .species-telemetry-wrap {
+    overflow-y: visible;
+    max-height: none;
+  }
+
+  .ladder-online-hero,
+  .offseason-banner {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .ladder-hero-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .ladder-hero-actions .btn-secondary {
+    height: 40px;
+  }
+
+  .btn-ladder-match,
+  .btn-offseason-settle {
+    width: 100%;
+    height: 42px;
+    justify-content: center;
+  }
+
+  .select-input {
+    min-width: 0;
+    width: 100%;
+    height: 38px;
+  }
+}
+
+/* Mobile Navigation Shell: Compact Top Bar + Fixed Safe-Area Bottom Tab Bar */
+@media (max-width: 860px) {
+  .workspace {
+    padding: 10px 10px calc(76px + env(safe-area-inset-bottom));
+  }
+
+  #app[data-view="match"] .workspace {
+    padding: 8px 8px calc(18px + env(safe-area-inset-bottom));
+  }
+
+  .club-header {
+    height: auto;
+    min-height: 54px;
+    padding: 8px 12px;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .club-header .header-divider,
+  .telemetry-item--desktop-only {
+    display: none;
+  }
+
+  .header-club {
+    min-width: 0;
+    flex: 1 1 auto;
+    gap: 8px;
+  }
+
+  .club-crest {
+    width: 26px;
+    height: 30px;
+  }
+
+  .club-meta {
+    min-width: 0;
+  }
+
+  .club-name {
+    font-size: 14.5px;
+  }
+
+  .club-standing {
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .header-telemetry {
+    margin-left: 0;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .telemetry-coins {
+    padding-left: 0;
+    border-left: 0;
+    gap: 6px;
+  }
+
+  .telemetry-coins-val {
+    font-size: 14px;
+  }
+
+  .telemetry-controls {
+    padding-left: 8px;
+    gap: 6px;
+  }
+
+  .hdr-chip-btn {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+
+  /* Fixed Bottom Tab Bar (auto-hidden during Match Day because #club-header is [hidden]) */
+  .club-header .main-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 60;
+    height: auto;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+    padding: 6px 8px max(8px, env(safe-area-inset-bottom));
+    background: rgba(14, 21, 17, 0.96);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-top: 1px solid var(--border-strong);
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.45);
+  }
+
+  .club-header .nav-tab {
+    height: 44px;
+    padding: 0 4px;
+    border-radius: 8px;
+    justify-content: center;
+    font-size: 12.5px;
+    text-align: center;
+  }
+
+  .club-header .nav-tab.is-active {
+    background: var(--surface-hi);
+    color: var(--accent-bright);
+  }
+
+  .club-header .nav-tab.is-active::after {
+    top: 0;
+    bottom: auto;
+    left: 16px;
+    right: 16px;
+    height: 2.5px;
+  }
+
+  .club-header .nav-tab--ladder {
+    height: 44px;
+    padding: 0 4px;
+    gap: 4px;
+    font-size: 12px;
+  }
+
+  .nav-rank-pill {
+    height: 17px;
+    padding: 0 4px;
+    font-size: 10px;
+  }
+
+  .toast-root {
+    bottom: calc(74px + env(safe-area-inset-bottom));
+    max-width: calc(100vw - 24px);
+    width: max-content;
+  }
+
+  #app[data-view="match"] .toast-root {
+    bottom: 18px;
+  }
+
+  /* Compact 2-Row Broadcast Match Header */
+  .match-header {
+    height: auto;
+    padding: 8px 10px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .match-header .header-divider {
+    display: none;
+  }
+
+  .broadcast-bug {
+    order: 1;
+    width: 100%;
+    height: auto;
+    min-height: 52px;
+    padding: 6px 8px;
+  }
+
+  .match-header-left {
+    order: 2;
+    width: 100%;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .match-header-stats {
+    order: 3;
+    width: 100%;
+    justify-content: space-between;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .mh-stat {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 5px;
+  }
+
+  .mh-stat .telemetry-label {
+    font-size: 10.5px;
+  }
+
+  .mh-stat strong {
+    font-size: 12px;
+  }
+
+  .speed-group {
+    gap: 3px;
+  }
+
+  .speed-btn {
+    height: 32px;
+    min-width: 30px;
+    padding: 0 7px;
+    font-size: 11.5px;
+  }
+
+  .btn-back {
+    height: 32px;
+    padding: 0 6px;
+    font-size: 12px;
+  }
+}
+
+/* Phone Portrait Precision (375px - 640px): Zero horizontal overflow guaranteed */
+@media (max-width: 640px) {
+  .club-header {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+
+  .telemetry-coins .telemetry-label {
+    display: none;
+  }
+
+  .header-telemetry {
+    display: contents;
+  }
+
+  .telemetry-coins {
+    order: 2;
+  }
+
+  .telemetry-controls {
+    order: 3;
+    width: 100%;
+    padding: 6px 0 0;
+    border-left: 0;
+    border-top: 1px solid var(--border-subtle);
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  .telemetry-controls .hdr-chip-btn {
+    flex: 1;
+    text-align: center;
+  }
+
+  /* Match Broadcast Bug on 375-390px screens */
+  .bug-team {
+    gap: 5px;
+    padding: 3px 4px;
+  }
+
+  .bug-crest {
+    width: 20px;
+    height: 24px;
+  }
+
+  .bug-name-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .bug-name-row--away {
+    flex-direction: column-reverse;
+    align-items: flex-end;
+  }
+
+  .bug-name {
+    font-size: 12px;
+    max-width: 100%;
+  }
+
+  .bug-form {
+    font-size: 9.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+
+  .user-side-pill {
+    font-size: 8.5px;
+    height: 14px;
+    padding: 0 4px;
+  }
+
+  .bug-core {
+    gap: 6px;
+    padding: 0 6px;
+    height: auto;
+  }
+
+  .bug-score {
+    font-size: 25px;
+    min-width: 15px;
+  }
+
+  .bug-clock-wrap {
+    min-width: 48px;
+  }
+
+  .bug-clock {
+    font-size: 12.5px;
+  }
+
+  .bug-half {
+    font-size: 9.5px;
+  }
+
+  .btn-back span {
+    max-width: 78px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .speed-btn {
+    min-width: 28px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+
+  .pitch-mode-toggle {
+    top: 6px;
+    right: 6px;
+    padding: 2px;
+  }
+
+  .mode-btn {
+    width: 36px;
+    height: 21px;
+    font-size: 10px;
+  }
+
+  .pitch-hud-chip--tl {
+    top: 6px;
+    left: 6px;
+    height: 22px;
+    padding: 0 7px;
+    font-size: 10px;
+    gap: 4px;
+  }
+
+  .pitch-hud-chip--tr {
+    top: 8px;
+    right: 8px;
+    height: 22px;
+    padding: 0 7px;
+    font-size: 10.5px;
+  }
+
+  /* Training Cards on Phone: full width, zero drag-grip clutter */
+  .drag-grip {
+    display: none;
+  }
+
+  .station-head {
+    padding: 9px 10px 8px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .pair-assigned-slots {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .pair-assigned-slots .pair-connector {
+    display: none;
+  }
+
+  .team-slots-grid {
+    grid-template-columns: 1fr;
+    padding: 8px 10px 10px;
+  }
+
+  .solo-slots-grid {
+    padding: 8px 10px 10px;
+  }
+
+  .rest-card-list {
+    padding: 8px 10px;
+  }
+
+  .stamina-bar {
+    width: 64px;
+  }
+
+  .drag-player-card--team .stamina-bar {
+    display: block;
+    width: 56px;
+  }
+
+  .panel-foot-hint {
+    padding: 8px 12px 10px;
+    font-size: 11px;
+  }
+
+  /* Match Touchline Shouts & Substitutions on Phone */
+  .shout-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .shout-card {
+    padding: 8px 6px;
+  }
+
+  .shout-card .keycap {
+    display: none;
+  }
+
+  .shout-name {
+    font-size: 12px;
+  }
+
+  .shout-eff {
+    font-size: 10px;
+    line-height: 1.25;
+  }
+
+  .dock-sub-target {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .sub-row {
+    grid-template-columns: 28px minmax(0, 1fr) auto 86px;
+    height: auto;
+    padding: 8px 6px;
+    gap: 6px;
+  }
+
+  .sub-row .school-badge,
+  .sub-fit {
+    display: none;
+  }
+
+  .sub-stam .stamina-bar {
+    width: 42px;
+  }
+
+  /* Settlement Card Phone Polish */
+  .settle-hero {
+    padding: 13px 14px 12px;
+  }
+
+  .settle-hero-title {
+    font-size: 18px;
+  }
+
+  .settle-body {
+    padding: 12px 14px 16px;
+    gap: 10px;
+  }
+
+  .settlement-score {
+    padding: 10px;
+    gap: 6px;
+  }
+
+  .settle-team-name {
+    font-size: 12.5px;
+  }
+
+  .settle-score-num {
+    font-size: 30px;
+    min-width: 18px;
+  }
+
+  .settle-score-core {
+    gap: 6px;
+    padding: 0 2px;
+  }
+
+  /* Squad Phone Polish */
+  .squad-main-panel .panel-head,
+  .squad-inspector-panel .panel-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 12px;
+  }
+
+  #squad-formation-pills {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  #squad-formation-pills .pill-tab {
+    height: auto;
+    min-height: 36px;
+    padding: 5px 4px;
+    font-size: 11px;
+    line-height: 1.25;
+    text-align: center;
+  }
+
+  .squad-board-mount {
+    padding: 10px;
+  }
+
+  .squad-board-mount .section-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .squad-mentality-bar {
+    gap: 6px;
+  }
+
+  .squad-mentality-btn {
+    padding: 7px 6px;
+    align-items: center;
+    text-align: center;
+  }
+
+  .squad-mentality-title {
+    font-size: 12px;
+  }
+
+  .squad-bench-strip {
+    grid-template-columns: 1fr;
+  }
+
+  /* Market Phone Polish */
+  .market-panel .panel-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 12px;
+  }
+
+  .market-grid {
+    grid-template-columns: 1fr;
+    padding: 10px;
+  }
+
+  .market-actions .btn-secondary {
+    width: 100%;
+    height: 38px;
+  }
+
+  .sell-strip {
+    padding: 0 10px 12px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* League & Online Ladder Zero-Overflow Phone Tables */
+  .league-panel-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 12px;
+  }
+
+  .league-head-left {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  #league-mode-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  #league-mode-tabs .pill-tab {
+    height: 36px;
+    font-size: 12px;
+  }
+
+  #league-head-actions .btn-secondary {
+    width: 100%;
+    height: 36px;
+  }
+
+  .ladder-online-hero,
+  .offseason-banner {
+    margin: 0 10px 10px;
+    padding: 12px;
+  }
+
+  .ladder-hero-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .table-wrap {
+    padding: 6px 10px 10px;
+    overflow-x: auto;
+  }
+
+  .col-desktop-only {
+    display: none;
+  }
+
+  .mobile-club-sub {
+    display: block;
+    font-size: 10px;
+    color: var(--ink-muted);
+    margin-top: 2px;
+    font-weight: 500;
+    line-height: 1.25;
+  }
+
+  .ladder-club-wrap {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .ladder-club-name {
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 106px;
+  }
+
+  .data-table {
+    font-size: 11.5px;
+  }
+
+  .data-table th,
+  .data-table td {
+    padding: 8px 4px;
+    vertical-align: middle;
+  }
+
+  .ladder-mono-chip {
+    width: 20px;
+    height: 20px;
+    font-size: 9px;
+  }
+
+  .ladder-type-pill {
+    height: 15px;
+    padding: 0 4px;
+    font-size: 9px;
+  }
+
+  .btn-ladder-challenge {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+
+  .fixtures-wrap {
+    padding: 10px;
+  }
+
+  .fixture-list {
+    grid-template-columns: 1fr;
+  }
+
+  .arena-launcher {
+    padding: 10px;
+  }
+
+  .species-telemetry-wrap {
+    padding: 10px;
+  }
+
+  /* Rename Modal Phone Polish */
+  .modal-card {
+    padding: 16px;
+  }
+
+  .modal-input-row {
+    flex-direction: column;
+  }
+
+  .modal-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .modal-actions .modal-confirm-btn {
+    min-width: 0;
+    width: 100%;
   }
 }

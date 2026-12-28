@@ -263,10 +263,11 @@ export class PitchRenderer {
   }
 
   private computeFieldRect(layout: PitchLayoutMode): FieldRect {
+    const isCompact = this.cssW < 540;
     if (layout === 'training_half') {
-      const padX = Math.max(22, this.cssW * 0.042);
-      const padTop = Math.max(32, this.cssH * 0.068);
-      const padBot = Math.max(20, this.cssH * 0.04);
+      const padX = isCompact ? Math.max(12, this.cssW * 0.032) : Math.max(22, this.cssW * 0.042);
+      const padTop = isCompact ? Math.max(22, this.cssH * 0.068) : Math.max(32, this.cssH * 0.068);
+      const padBot = isCompact ? Math.max(14, this.cssH * 0.04) : Math.max(20, this.cssH * 0.04);
       return {
         x: padX,
         y: padTop,
@@ -274,8 +275,8 @@ export class PitchRenderer {
         h: this.cssH - padTop - padBot,
       };
     }
-    const padX = Math.max(30, this.cssW * 0.034);
-    const padY = Math.max(24, this.cssH * 0.052);
+    const padX = isCompact ? Math.max(16, this.cssW * 0.036) : Math.max(30, this.cssW * 0.034);
+    const padY = isCompact ? Math.max(14, this.cssH * 0.055) : Math.max(24, this.cssH * 0.052);
     return {
       x: padX,
       y: padY,
@@ -353,7 +354,15 @@ export class PitchRenderer {
 
     // Draw ball on top of player feet
     const bPt = this.worldToScreen(state.ball.x, state.ball.y, field, state.layout);
-    this.drawBall(ctx, bPt.x, bPt.y, state.layout === 'training_half' ? 8.5 : 8.0);
+    const isCompact = this.cssW < 540;
+    const ballR = isCompact
+      ? state.layout === 'training_half'
+        ? 6.6
+        : 6.0
+      : state.layout === 'training_half'
+        ? 8.5
+        : 8.0;
+    this.drawBall(ctx, bPt.x, bPt.y, ballR);
 
     // Optional Skill Trigger callout pill
     if (state.skillCallout) {
@@ -522,19 +531,20 @@ export class PitchRenderer {
 
       // Subtle low-opacity goal-area turf watermarks so Away right-to-left attack is unmistakable
       if (userTeam) {
+        const isCompact = this.cssW < 540;
         ctx.save();
-        ctx.font = `700 11px ${FONT_UI}`;
+        ctx.font = `700 ${isCompact ? 9.5 : 11}px ${FONT_UI}`;
         ctx.textBaseline = 'bottom';
         const leftIsOurs = userTeam === 'HOME';
-        const labelY = midY - pbH / 2 - 7;
+        const labelY = midY - pbH / 2 - (isCompact ? 4 : 7);
 
         ctx.textAlign = 'left';
         ctx.fillStyle = leftIsOurs ? 'rgba(248, 224, 214, 0.36)' : 'rgba(234, 198, 108, 0.44)';
-        ctx.fillText(leftIsOurs ? '我方球门' : '◂ 攻向球门', field.x + 6, labelY);
+        ctx.fillText(leftIsOurs ? '我方球门' : '◂ 攻向球门', field.x + 5, labelY);
 
         ctx.textAlign = 'right';
         ctx.fillStyle = leftIsOurs ? 'rgba(234, 198, 108, 0.44)' : 'rgba(248, 224, 214, 0.36)';
-        ctx.fillText(leftIsOurs ? '攻向球门 ▸' : '我方球门', field.x + field.w - 6, labelY);
+        ctx.fillText(leftIsOurs ? '攻向球门 ▸' : '我方球门', field.x + field.w - 5, labelY);
         ctx.restore();
       }
     }
@@ -545,20 +555,24 @@ export class PitchRenderer {
     field: FieldRect,
     userTeam: 'HOME' | 'AWAY',
   ): void {
-    const text =
-      userTeam === 'HOME'
+    const isCompact = this.cssW < 540;
+    const text = isCompact
+      ? userTeam === 'HOME'
+        ? '我方(红) 进攻 →'
+        : '← 我方(红) 进攻'
+      : userTeam === 'HOME'
         ? '我方（红队）· 主场进攻 →'
         : '← 我方（红队）· 客场进攻';
     ctx.save();
-    ctx.font = `600 11.5px ${FONT_UI}`;
+    ctx.font = `600 ${isCompact ? 10 : 11.5}px ${FONT_UI}`;
     const textW = ctx.measureText(text).width;
-    const dotPad = 14;
-    const pillW = Math.ceil(textW) + dotPad + 20;
-    const pillH = 24;
+    const dotPad = isCompact ? 11 : 14;
+    const pillW = Math.ceil(textW) + dotPad + (isCompact ? 14 : 20);
+    const pillH = isCompact ? 20 : 24;
     const px = Math.round(field.x + (field.w - pillW) / 2);
-    const py = Math.max(8, Math.round(field.y + 8));
+    const py = isCompact ? Math.max(4, Math.round(field.y + 3)) : Math.max(8, Math.round(field.y + 8));
 
-    roundRectPath(ctx, px, py, pillW, pillH, 12);
+    roundRectPath(ctx, px, py, pillW, pillH, pillH / 2);
     ctx.fillStyle = 'rgba(11, 20, 15, 0.86)';
     ctx.fill();
     ctx.strokeStyle = 'rgba(220, 76, 62, 0.58)';
@@ -570,14 +584,14 @@ export class PitchRenderer {
     ctx.strokeStyle = PALETTE.homeRing;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.arc(px + 13, py + pillH / 2, 4, 0, Math.PI * 2);
+    ctx.arc(px + (isCompact ? 10 : 13), py + pillH / 2, isCompact ? 3.2 : 4, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#F6F0E8';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, px + 23, py + pillH / 2 + 0.5);
+    ctx.fillText(text, px + (isCompact ? 18 : 23), py + pillH / 2 + 0.5);
     ctx.restore();
   }
 
@@ -730,7 +744,12 @@ export class PitchRenderer {
     field: FieldRect,
   ): void {
     this.lastHits = [];
-    const baseR = state.layout === 'training_half' ? 19.5 : 18.5;
+    const isCompact = this.cssW < 540;
+    const baseR = isCompact
+      ? Math.max(11.5, Math.min(15.5, this.cssW * (state.layout === 'training_half' ? 0.043 : 0.036)))
+      : state.layout === 'training_half'
+        ? 19.5
+        : 18.5;
     const effectiveUserTeam: 'HOME' | 'AWAY' = state.userTeam ?? 'HOME';
     const isUserControlled = (team: 'HOME' | 'AWAY'): boolean => team === effectiveUserTeam;
 
@@ -745,7 +764,12 @@ export class PitchRenderer {
     for (const p of ordered) {
       const isUser = isUserControlled(p.team);
       const pt = this.worldToScreen(p.x, p.y, field, state.layout);
-      const r = p.isGk && state.layout === 'training_half' ? baseR - 3 : !isUser ? baseR - 0.8 : baseR;
+      const r =
+        p.isGk && state.layout === 'training_half'
+          ? baseR - (isCompact ? 1.8 : 3)
+          : !isUser
+            ? baseR - 0.8
+            : baseR;
       tokenCoords.set(p.id, { x: pt.x, y: pt.y, r });
       this.lastHits.push({ id: p.id, team: p.team, cx: pt.x, cy: pt.y, r });
 
@@ -769,7 +793,7 @@ export class PitchRenderer {
       // Subtle facing wedge
       if (typeof p.facingRad === 'number') {
         const ang = this.facingToScreenRad(p.facingRad, state.layout);
-        const outer = r + 12.5;
+        const outer = r + (isCompact ? 9 : 12.5);
         ctx.fillStyle = isUser ? 'rgba(250, 244, 232, 0.10)' : 'rgba(217, 236, 255, 0.07)';
         ctx.beginPath();
         ctx.moveTo(pt.x, pt.y);
@@ -782,9 +806,9 @@ export class PitchRenderer {
       if (state.userTeam && isUser) {
         ctx.save();
         ctx.strokeStyle = 'rgba(250, 230, 178, 0.42)';
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = isCompact ? 1.3 : 1.6;
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, r + 3.2, 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, r + (isCompact ? 2.4 : 3.2), 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
@@ -792,7 +816,7 @@ export class PitchRenderer {
       // Optional under-foot stamina arc (ONLY when staminaEnabled === true!)
       if (state.staminaEnabled && typeof p.staminaRatio === 'number') {
         const muted = !isUser;
-        const arcR = r + 5.8;
+        const arcR = r + (isCompact ? 4.2 : 5.8);
         const startRad = (12 * Math.PI) / 180;
         const endRad = (168 * Math.PI) / 180;
         const ratio = Math.max(0.06, Math.min(1, p.staminaRatio));
@@ -800,14 +824,14 @@ export class PitchRenderer {
         ctx.save();
         ctx.lineCap = 'round';
         ctx.strokeStyle = muted ? 'rgba(7, 18, 12, 0.40)' : 'rgba(7, 18, 12, 0.78)';
-        ctx.lineWidth = 4.3;
+        ctx.lineWidth = isCompact ? 3.2 : 4.3;
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, arcR, startRad, endRad, false);
         ctx.stroke();
 
         const fillEnd = endRad - (endRad - startRad) * ratio;
         ctx.strokeStyle = muted ? 'rgba(139, 178, 214, 0.45)' : staminaArcColor(ratio);
-        ctx.lineWidth = muted ? 2.1 : 3.1;
+        ctx.lineWidth = muted ? (isCompact ? 1.7 : 2.1) : isCompact ? 2.4 : 3.1;
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, arcR, endRad, fillEnd, true);
         ctx.stroke();
@@ -818,10 +842,10 @@ export class PitchRenderer {
       if (p.isSelected) {
         ctx.save();
         ctx.strokeStyle = 'rgba(234, 179, 72, 0.86)';
-        ctx.lineWidth = 1.75;
+        ctx.lineWidth = isCompact ? 1.5 : 1.75;
         ctx.setLineDash([5, 4]);
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, r + 9.0, 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, r + (isCompact ? 6.5 : 9.0), 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
@@ -829,7 +853,7 @@ export class PitchRenderer {
       // Main kit circle
       ctx.fillStyle = fill;
       ctx.strokeStyle = ring;
-      ctx.lineWidth = isUser ? 2.25 : 1.9;
+      ctx.lineWidth = isUser ? (isCompact ? 1.85 : 2.25) : isCompact ? 1.55 : 1.9;
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
       ctx.fill();
@@ -839,7 +863,7 @@ export class PitchRenderer {
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, r - 3.4, 0, Math.PI * 2);
+      ctx.arc(pt.x, pt.y, Math.max(4, r - 3.4), 0, Math.PI * 2);
       ctx.stroke();
 
       // Optional restrained AI school accent micro-dot at top-right rim (always on USER's team)
@@ -850,9 +874,9 @@ export class PitchRenderer {
           const dy = pt.y + (r - 1) * Math.sin(-Math.PI / 4);
           ctx.fillStyle = meta.accentHex;
           ctx.strokeStyle = '#0C110F';
-          ctx.lineWidth = 1.3;
+          ctx.lineWidth = 1.2;
           ctx.beginPath();
-          ctx.arc(dx, dy, 3.4, 0, Math.PI * 2);
+          ctx.arc(dx, dy, isCompact ? 2.6 : 3.4, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
         }
@@ -860,7 +884,7 @@ export class PitchRenderer {
 
       // Jersey number
       ctx.fillStyle = '#FAF8F5';
-      ctx.font = `700 ${Math.round(r * 0.85)}px ${FONT_NUM}`;
+      ctx.font = `700 ${Math.max(10, Math.round(r * 0.85))}px ${FONT_NUM}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(String(p.jerseyNumber), pt.x, pt.y + 0.8);
@@ -878,7 +902,7 @@ export class PitchRenderer {
     const placedBoxes: RectBox[] = [];
     const labelOrder = [...state.players].sort((a, b) => labelPriority(b) - labelPriority(a));
 
-    ctx.font = `600 11.5px ${FONT_UI}`;
+    ctx.font = `600 ${isCompact ? 9.5 : 11.5}px ${FONT_UI}`;
     for (const p of labelOrder) {
       if (p.hideLabel || !p.name) continue;
       const pos = tokenCoords.get(p.id);
@@ -890,24 +914,39 @@ export class PitchRenderer {
         isUser &&
         typeof p.staminaRatio === 'number' &&
         p.staminaRatio < 0.45;
-      const text = p.roleLabel ? `${p.name} · ${p.roleLabel}` : p.name;
+      const text =
+        isCompact && state.layout === 'match_5v5'
+          ? p.name
+          : p.roleLabel
+            ? `${p.name} · ${p.roleLabel}`
+            : p.name;
       const textW = ctx.measureText(text).width;
-      const pillW = Math.max(54, Math.ceil(textW) + (lowStam ? 24 : 16));
-      const pillH = 20;
+      const pillW = isCompact
+        ? Math.max(36, Math.ceil(textW) + (lowStam ? 17 : 10))
+        : Math.max(54, Math.ceil(textW) + (lowStam ? 24 : 16));
+      const pillH = isCompact ? 16 : 20;
+      let bx = pos.x - pillW / 2;
+      let by = pos.y + pos.r + (isCompact ? 5.5 : 8.5);
+      if (isCompact) {
+        bx = Math.max(4, Math.min(this.cssW - pillW - 4, bx));
+        if (by + pillH > this.cssH - 4) {
+          by = Math.max(4, pos.y - pos.r - pillH - 5.5);
+        }
+      }
       const box: RectBox = {
-        x: pos.x - pillW / 2,
-        y: pos.y + pos.r + 8.5,
+        x: bx,
+        y: by,
         w: pillW,
         h: pillH,
       };
 
       // Hide lower-priority labels if they collide with higher-priority labels
-      const collides = placedBoxes.some((b) => boxesOverlap(box, b, 3));
-      if (collides && labelPriority(p) <= 2) continue;
+      const collides = placedBoxes.some((b) => boxesOverlap(box, b, isCompact ? 2 : 3));
+      if (collides && labelPriority(p) <= (isCompact ? 3 : 2)) continue;
       placedBoxes.push(box);
 
       ctx.save();
-      roundRectPath(ctx, box.x, box.y, box.w, box.h, 5);
+      roundRectPath(ctx, box.x, box.y, box.w, box.h, isCompact ? 4 : 5);
       ctx.fillStyle = isUser ? 'rgba(20, 14, 13, 0.96)' : 'rgba(13, 20, 22, 0.86)';
       ctx.fill();
       ctx.strokeStyle = lowStam
@@ -921,14 +960,14 @@ export class PitchRenderer {
       if (lowStam) {
         ctx.fillStyle = PALETTE.danger;
         ctx.beginPath();
-        ctx.arc(box.x + 9, box.y + box.h / 2, 3, 0, Math.PI * 2);
+        ctx.arc(box.x + (isCompact ? 7 : 9), box.y + box.h / 2, isCompact ? 2.4 : 3, 0, Math.PI * 2);
         ctx.fill();
       }
 
       ctx.fillStyle = isUser ? '#FFF9F2' : '#C8D8E6';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(text, pos.x + (lowStam ? 4 : 0), box.y + box.h / 2 + 0.5);
+      ctx.fillText(text, box.x + box.w / 2 + (lowStam ? (isCompact ? 3 : 4) : 0), box.y + box.h / 2 + 0.5);
       ctx.restore();
     }
   }
@@ -969,16 +1008,17 @@ export class PitchRenderer {
     field: FieldRect,
     layout: PitchLayoutMode,
   ): void {
+    const isCompact = this.cssW < 540;
     const pt = this.worldToScreen(callout.x, callout.y, field, layout);
     ctx.save();
-    ctx.font = `700 11.5px ${FONT_UI}`;
+    ctx.font = `700 ${isCompact ? 10 : 11.5}px ${FONT_UI}`;
     const tw = ctx.measureText(callout.text).width;
-    const w = tw + 24;
-    const h = 24;
-    const x = Math.max(field.x + 8, Math.min(field.x + field.w - w - 8, pt.x - w / 2));
-    const y = Math.max(field.y + 8, pt.y - h / 2);
+    const w = tw + (isCompact ? 16 : 24);
+    const h = isCompact ? 20 : 24;
+    const x = Math.max(field.x + 6, Math.min(field.x + field.w - w - 6, pt.x - w / 2));
+    const y = Math.max(field.y + 6, pt.y - h / 2);
 
-    roundRectPath(ctx, x, y, w, h, 12);
+    roundRectPath(ctx, x, y, w, h, h / 2);
     ctx.fillStyle = 'rgba(18, 27, 21, 0.94)';
     ctx.fill();
     ctx.strokeStyle = 'rgba(234, 179, 72, 0.8)';
@@ -997,12 +1037,13 @@ export class PitchRenderer {
     flash: GoalFlashState,
     userTeam: 'HOME' | 'AWAY' | null = null,
   ): void {
+    const isCompact = this.cssW < 540;
     const alpha = Math.min(1, flash.progress * 1.6);
     const isOurs = userTeam ? flash.team === userTeam : flash.team === 'HOME';
     const accent = isOurs ? PALETTE.accent : PALETTE.awayFill;
     const headline = userTeam ? (isOurs ? '我方破门 · GOAL!' : '对手进球 · GOAL') : 'GOAL · 破门得分';
-    const bannerW = 320;
-    const bannerH = 66;
+    const bannerW = Math.min(320, this.cssW - 24);
+    const bannerH = isCompact ? 52 : 66;
     const bx = (this.cssW - bannerW) / 2;
     const by = this.cssH * 0.14;
 
@@ -1016,17 +1057,17 @@ export class PitchRenderer {
     ctx.stroke();
 
     ctx.fillStyle = accent;
-    ctx.font = `700 12px ${FONT_UI}`;
+    ctx.font = `700 ${isCompact ? 11 : 12}px ${FONT_UI}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(headline, bx + bannerW / 2, by + 20);
+    ctx.fillText(headline, bx + bannerW / 2, by + (isCompact ? 17 : 20));
 
     ctx.fillStyle = PALETTE.ink;
-    ctx.font = `700 17px ${FONT_UI}`;
+    ctx.font = `700 ${isCompact ? 14 : 17}px ${FONT_UI}`;
     ctx.fillText(
       flash.assistText ? `${flash.scorerName}  ·  ${flash.assistText}` : flash.scorerName,
       bx + bannerW / 2,
-      by + 44,
+      by + (isCompact ? 36 : 44),
     );
     ctx.restore();
   }

@@ -1463,6 +1463,27 @@ class FootballManagerApp {
     this.switchView('match');
   }
 
+  private renderMobileQuickMoveHtml(p: Player, currentZone: TrainingZoneId): string {
+    const zones: Array<{ id: TrainingZoneId; label: string; disabled?: boolean }> = [
+      { id: 'pair', label: '配合', disabled: p.position === 'GK' },
+      { id: 'solo', label: '专项' },
+      { id: 'team', label: '合练' },
+      { id: 'rest', label: '休整' },
+    ];
+    return `
+      <div class="mobile-quick-move" role="group" aria-label="快捷切换训练场地">
+        <span class="quick-move-label">移至</span>
+        ${zones
+          .map((z) => {
+            const isCur = z.id === currentZone;
+            const disabled = Boolean(z.disabled || isCur);
+            return `<button class="quick-move-btn ${isCur ? 'is-current' : ''}" data-quick-move-player="${p.id}" data-quick-move-zone="${z.id}" type="button" ${disabled ? 'disabled' : ''}>${z.label}</button>`;
+          })
+          .join('')}
+      </div>
+    `;
+  }
+
   private renderDraggablePlayerCard(
     p: Player,
     idx: number,
@@ -1486,6 +1507,7 @@ class FootballManagerApp {
         opts.slotStatus === 'OVER_CAP' ||
         opts.slotStatus === 'WAITING_PARTNER');
     const titleAttr = opts.slotReason ? `title="${opts.slotReason}"` : '';
+    const quickMoveHtml = this.renderMobileQuickMoveHtml(p, zone);
 
     if (zone === 'team') {
       const statusPill = this.renderSlotStatusPillHtml(opts.slotStatus, true);
@@ -1510,6 +1532,7 @@ class FootballManagerApp {
                 : `<span class="stamina-pct num text-muted">评 ${getPlayerOverall(p)}</span>`
             }
           </div>
+          ${quickMoveHtml}
         </div>
       `;
     }
@@ -1544,6 +1567,7 @@ class FootballManagerApp {
         </div>
         ${statusPill}
         ${opts.extraHtml ?? ''}
+        ${quickMoveHtml}
       </div>
     `;
   }
@@ -1620,7 +1644,13 @@ class FootballManagerApp {
 
       card.addEventListener('click', (ev) => {
         const target = ev.target as HTMLElement | null;
-        if (target?.closest('[data-remove-to-rest]') || target?.closest('select')) return;
+        if (
+          target?.closest('[data-remove-to-rest]') ||
+          target?.closest('[data-quick-move-player]') ||
+          target?.closest('select')
+        ) {
+          return;
+        }
         this.inspectedPlayerId = pid;
         this.renderTrainingView();
       });
@@ -1631,6 +1661,16 @@ class FootballManagerApp {
         ev.stopPropagation();
         const pid = btn.dataset.removeToRest!;
         this.handleMovePlayerToZone(pid, 'rest');
+      });
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-quick-move-player]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const pid = btn.dataset.quickMovePlayer!;
+        const targetZone = btn.dataset.quickMoveZone as TrainingZoneId;
+        this.inspectedPlayerId = pid;
+        this.handleMovePlayerToZone(pid, targetZone);
       });
     });
 
@@ -4203,9 +4243,9 @@ class FootballManagerApp {
             standingsMount.innerHTML = `<div class="text-muted" style="padding:28px;text-align:center">正在连接 Cloudflare 边缘节点加载全服天梯榜…</div>`;
           } else {
             standingsMount.innerHTML = `
-              <table class="data-table">
+              <table class="data-table data-table--ladder">
                 <thead>
-                  <tr><th>#</th><th>战队</th><th>阵型 / 策略</th><th>主流派</th><th>胜-平-负</th><th>净胜</th><th>Elo</th><th style="text-align:right">对战</th></tr>
+                  <tr><th>#</th><th>战队</th><th class="col-desktop-only">阵型 / 策略</th><th class="col-desktop-only">主流派</th><th>胜-平-负</th><th class="col-desktop-only">净胜</th><th>Elo</th><th style="text-align:right">对战</th></tr>
                 </thead>
                 <tbody>
                   ${clubs
@@ -4213,20 +4253,24 @@ class FootballManagerApp {
                       const isSelf = c.clubId === this.ladderIdentity.clubId;
                       const gd = c.goalsFor - c.goalsAgainst;
                       const mentLabel = MENTALITY_CONFIG[c.mentality]?.labelZh ?? c.mentality;
+                      const schoolLabel = SCHOOL_META[c.primarySpecies]?.label ?? c.primarySpecies;
                       return `
                         <tr class="${isSelf ? 'is-user-club' : ''}">
                           <td class="num">${idx + 1}</td>
                           <td>
-                            <span class="ladder-club-cell">
-                              <span class="ladder-mono-chip ${isSelf ? 'is-self' : ''}">${c.clubMonogram}</span>
-                              <span>${c.clubName}</span>
-                              <span class="ladder-type-pill ${c.isBot ? 'is-bot' : 'is-human'}">${c.isBot ? 'AI' : '真人'}</span>
-                            </span>
+                            <div class="ladder-club-wrap">
+                              <span class="ladder-club-cell">
+                                <span class="ladder-mono-chip ${isSelf ? 'is-self' : ''}">${c.clubMonogram}</span>
+                                <span class="ladder-club-name">${c.clubName}</span>
+                                <span class="ladder-type-pill ${c.isBot ? 'is-bot' : 'is-human'}">${c.isBot ? 'AI' : '真人'}</span>
+                              </span>
+                              <div class="mobile-club-sub num">${c.formation} · ${mentLabel} · ${schoolLabel}</div>
+                            </div>
                           </td>
-                          <td class="num text-sec">${c.formation} · ${mentLabel}</td>
-                          <td>${renderSchoolBadgeHtml(c.primarySpecies)}</td>
+                          <td class="num text-sec col-desktop-only">${c.formation} · ${mentLabel}</td>
+                          <td class="col-desktop-only">${renderSchoolBadgeHtml(c.primarySpecies)}</td>
                           <td class="num">${c.wins}-${c.draws}-${c.losses}</td>
-                          <td class="num">${gd >= 0 ? '+' : ''}${gd}</td>
+                          <td class="num col-desktop-only">${gd >= 0 ? '+' : ''}${gd}</td>
                           <td class="num text-gold fw-700">${Math.round(c.elo)}</td>
                           <td style="text-align:right">
                             ${
@@ -4304,7 +4348,7 @@ class FootballManagerApp {
         standingsMount.innerHTML = `
           <table class="data-table">
             <thead>
-              <tr><th>#</th><th>俱乐部</th><th>赛</th><th>进/失</th><th>净胜</th><th>积分</th></tr>
+              <tr><th>#</th><th>俱乐部</th><th>赛</th><th class="col-desktop-only">进/失</th><th>净胜</th><th>积分</th></tr>
             </thead>
             <tbody>
               ${sortedLocal
@@ -4314,7 +4358,7 @@ class FootballManagerApp {
                     <td class="num">${i + 1}</td>
                     <td>${s.name}</td>
                     <td class="num">${s.played}</td>
-                    <td class="num">${s.gf} / ${s.ga}</td>
+                    <td class="num col-desktop-only">${s.gf} / ${s.ga}</td>
                     <td class="num">${s.gf - s.ga >= 0 ? '+' : ''}${s.gf - s.ga}</td>
                     <td class="num text-accent">${s.pts}</td>
                   </tr>
