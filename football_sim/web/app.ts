@@ -607,7 +607,7 @@ class FootballManagerApp {
     this.ladderLoading = true;
     if (!silent && this.activeView === 'league') this.renderLeagueView();
     try {
-      const resp = await fetch('/api/ladder/standings', { headers: { Accept: 'application/json' } });
+      const resp = await fetch('./api/ladder/standings', { headers: { Accept: 'application/json' } });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = (await resp.json()) as StandingsResponse | LadderErrorResponse;
       if (!data.ok) throw new Error(data.error || '加载失败');
@@ -635,7 +635,7 @@ class FootballManagerApp {
         clubSecret: this.ladderIdentity.clubSecret,
         snapshot: this.buildLadderSnapshot(),
       };
-      const resp = await fetch('/api/ladder/sync', {
+      const resp = await fetch('./api/ladder/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify(payload),
@@ -676,7 +676,7 @@ class FootballManagerApp {
         staminaEnabled: this.settings.staminaEnabled,
         snapshot: this.buildLadderSnapshot(),
       };
-      const resp = await fetch('/api/ladder/challenge', {
+      const resp = await fetch('./api/ladder/challenge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify(payload),

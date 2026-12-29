@@ -10,6 +10,7 @@ import { LeagueLadderDO } from './league_do';
 
 export { LeagueLadderDO };
 
+const BASE_PREFIX = '/football';
 const GLOBAL_LADDER_DO_NAME = 'global-ladder-v1';
 
 const CORS_HEADERS: Record<string, string> = {
@@ -34,12 +35,33 @@ export default {
   async fetch(request: Request, env: WorkerEnv, _ctx?: CfExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
-    if (url.pathname.startsWith('/api/')) {
+    if (
+      url.hostname === 'football.oldcai.com' &&
+      (request.method === 'GET' || request.method === 'HEAD')
+    ) {
+      const targetPath =
+        url.pathname === '/'
+          ? `${BASE_PREFIX}/`
+          : url.pathname.startsWith(BASE_PREFIX)
+            ? url.pathname
+            : `${BASE_PREFIX}${url.pathname}`;
+      return Response.redirect(`https://shmup.org${targetPath}${url.search}`, 301);
+    }
+
+    if (url.pathname === BASE_PREFIX) {
+      return Response.redirect(`${url.origin}${BASE_PREFIX}/${url.search}`, 301);
+    }
+
+    const innerPath = url.pathname.startsWith(`${BASE_PREFIX}/`)
+      ? url.pathname.slice(BASE_PREFIX.length)
+      : url.pathname;
+
+    if (innerPath.startsWith('/api/')) {
       if (request.method === 'OPTIONS') {
         return new Response(null, { status: 204, headers: CORS_HEADERS });
       }
 
-      if (url.pathname === '/api/health' && request.method === 'GET') {
+      if (innerPath === '/api/health' && request.method === 'GET') {
         return withCors(
           new Response(
             JSON.stringify({
@@ -56,11 +78,13 @@ export default {
         );
       }
 
-      if (url.pathname.startsWith('/api/ladder/')) {
+      if (innerPath.startsWith('/api/ladder/')) {
         try {
           const id = env.LEAGUE_LADDER.idFromName(GLOBAL_LADDER_DO_NAME);
           const stub = env.LEAGUE_LADDER.get(id);
-          const resp = await stub.fetch(request);
+          const doUrl = new URL(request.url);
+          doUrl.pathname = innerPath;
+          const resp = await stub.fetch(new Request(doUrl.toString(), request));
           return withCors(resp);
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Internal ladder error';
@@ -74,7 +98,7 @@ export default {
       }
 
       return withCors(
-        new Response(JSON.stringify({ ok: false, error: `Unknown API route: ${url.pathname}` }), {
+        new Response(JSON.stringify({ ok: false, error: `Unknown API route: ${innerPath}` }), {
           status: 404,
           headers: { 'content-type': 'application/json; charset=utf-8' },
         })
@@ -82,7 +106,9 @@ export default {
     }
 
     if (env.ASSETS) {
-      return env.ASSETS.fetch(request);
+      const assetUrl = new URL(request.url);
+      assetUrl.pathname = innerPath;
+      return env.ASSETS.fetch(new Request(assetUrl.toString(), request));
     }
 
     return new Response('Static assets binding unavailable', { status: 404 });

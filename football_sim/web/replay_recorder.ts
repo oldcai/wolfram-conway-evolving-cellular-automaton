@@ -760,7 +760,7 @@ function drawBroadcastFrameChrome(
   ctx.fillStyle = '#6FA68D';
   ctx.font = `600 13px ${fontSans}`;
   ctx.textAlign = 'right';
-  ctx.fillText('football.oldcai.com · 60Hz AI 足球经理', width - 28, botY + 34);
+  ctx.fillText('shmup.org/football · 60Hz AI 足球经理', width - 28, botY + 34);
 }
 
 function buildExportFilename(clip: HighlightClip, mimeType: string): string {
