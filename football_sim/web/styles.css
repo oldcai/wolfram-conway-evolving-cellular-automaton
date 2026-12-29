@@ -3642,7 +3642,6 @@ body {
    3/4/5. SECONDARY MANAGEMENT VIEWS (Squad / Transfer Market / League & Arena)
    ========================================================================== */
 
-.view-squad,
 .view-league,
 .view-replays {
   display: grid;
@@ -3652,6 +3651,20 @@ body {
   max-height: calc(100vh - 118px);
   min-height: 0;
   overflow: hidden;
+}
+
+.view-squad {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 118px);
+  max-height: calc(100vh - 118px);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.squad-main-panel {
+  flex: 1;
+  min-height: 0;
 }
 
 /* ==========================================================================
@@ -4858,17 +4871,41 @@ body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 12px 16px;
+  padding: 12px 18px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 12px;
 }
 
-/* Interactive 5v5 Visual Tactical Formation Pitch */
+.squad-content-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 326px;
+  gap: 18px;
+  align-items: start;
+  flex: 1;
+  min-height: 0;
+}
+
+.squad-pitch-section,
+.squad-bench-section {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.squad-bench-section {
+  height: 100%;
+}
+
+/* Interactive 5v5 Visual Tactical Formation Pitch (HTML overlay tokens for reliable DnD) */
 .squad-pitch-wrap {
   position: relative;
   width: 100%;
-  border-radius: 10px;
+  max-width: min(920px, calc((100vh - 410px) * 2));
+  aspect-ratio: 2 / 1;
+  margin: 0 auto;
+  border-radius: 12px;
   overflow: hidden;
   border: 1px solid var(--border-strong);
   background: #123724;
@@ -4878,35 +4915,158 @@ body {
 .squad-pitch-svg {
   display: block;
   width: 100%;
-  height: 318px;
+  height: 100%;
+  pointer-events: none;
+}
+
+.squad-pitch-tokens-layer {
+  position: absolute;
+  inset: 0;
 }
 
 .squad-pitch-token {
-  cursor: pointer;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+  z-index: 2;
+  transition: transform 120ms ease, opacity 120ms ease;
 }
 
-.squad-pitch-token:hover .squad-token-ring {
-  stroke: #FFF3D1;
-  stroke-width: 2.8;
+.squad-pitch-token:active {
+  cursor: grabbing;
+}
+
+.squad-pitch-token:hover {
+  z-index: 5;
+}
+
+.squad-token-disc {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  border-radius: 999px;
+  background: #DC4C3E;
+  border: 2.4px solid #FAF4E8;
+  box-shadow: 0 5px 12px rgba(4, 14, 8, 0.52), 0 0 0 4px rgba(250, 230, 178, 0.24);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: box-shadow 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+
+.squad-token-num {
+  font-family: 'DIN Alternate', 'SF Pro Display', sans-serif;
+  font-size: 16px;
+  font-weight: 700;
+  color: #FAF8F5;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.squad-token-species-dot {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  border: 1.8px solid #0D1410;
+  pointer-events: none;
+}
+
+.squad-token-label {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: rgba(16, 13, 12, 0.94);
+  border: 1px solid rgba(240, 174, 114, 0.55);
+  color: #FFF9F2;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.38);
+  pointer-events: none;
+}
+
+.squad-pitch-token:hover .squad-token-disc,
+.squad-pitch-token:focus-visible .squad-token-disc {
+  border-color: #FFF3D1;
+  box-shadow: 0 6px 14px rgba(4, 14, 8, 0.6), 0 0 0 5px rgba(255, 243, 209, 0.35);
+  transform: scale(1.06);
+}
+
+.squad-pitch-token.is-modal-open .squad-token-disc {
+  border-color: #F5D47A;
+  box-shadow: 0 6px 14px rgba(4, 14, 8, 0.6), 0 0 0 4px rgba(234, 179, 72, 0.55);
+}
+
+.squad-pitch-token.is-dragging {
+  opacity: 0.4;
+  transform: translate(-50%, -50%) scale(0.92);
+}
+
+.squad-pitch-token.is-drag-over {
+  z-index: 8;
+}
+
+.squad-pitch-token.is-drag-over .squad-token-disc {
+  border-color: var(--accent-bright);
+  box-shadow: 0 0 0 6px rgba(52, 211, 126, 0.48), 0 8px 20px rgba(0, 0, 0, 0.55);
+  transform: scale(1.14);
+}
+
+.squad-pitch-token.is-drag-over .squad-token-label {
+  border-color: var(--accent-bright);
+  color: var(--accent-bright);
+}
+
+.squad-pitch-token.is-drag-invalid .squad-token-disc {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 5px rgba(230, 93, 80, 0.42);
 }
 
 .squad-bench-strip {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+  overflow-y: auto;
+  min-height: 0;
+  padding-right: 2px;
 }
 
 .squad-bench-card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 8px 10px;
+  border-radius: 9px;
+  padding: 9px 11px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
-  cursor: pointer;
-  transition: border-color var(--t-fast), background var(--t-fast);
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: border-color var(--t-fast), background var(--t-fast), transform var(--t-fast), box-shadow var(--t-fast), opacity var(--t-fast);
+}
+
+.squad-bench-card:active {
+  cursor: grabbing;
+}
+
+.squad-bench-card .drag-grip {
+  color: var(--ink-muted);
+  flex-shrink: 0;
+  opacity: 0.72;
 }
 
 .squad-bench-card .roster-archetype {
@@ -4920,29 +5080,65 @@ body {
   width: 44px;
 }
 
-.squad-bench-card:hover {
+.squad-bench-card:hover,
+.squad-bench-card:focus-visible {
   border-color: var(--border-strong);
   background: var(--surface-hi);
+  outline: none;
 }
 
-.squad-bench-card.is-selected {
+.squad-bench-card.is-modal-open {
   background: var(--row-sel);
   border-color: var(--gold);
 }
 
+.squad-bench-card.is-dragging {
+  opacity: 0.42;
+}
+
+.squad-bench-card.is-drag-over {
+  border-color: var(--accent-bright);
+  background: var(--accent-dim);
+  box-shadow: 0 0 0 2px rgba(52, 211, 126, 0.36);
+}
+
+.squad-bench-card.is-drag-invalid {
+  border-color: var(--danger);
+  background: rgba(230, 93, 80, 0.1);
+}
+
+.squad-bench-empty {
+  border: 1px dashed var(--border-strong);
+  border-radius: 9px;
+  padding: 18px 14px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ink-muted);
+  background: rgba(16, 24, 20, 0.55);
+}
+
 .squad-kickoff-footer {
-  padding: 10px 16px 12px;
+  padding: 11px 18px;
   display: flex;
-  flex-direction: column;
-  gap: 7px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
   flex-shrink: 0;
   background: var(--panel);
 }
 
+.squad-kickoff-footer .btn-primary-cta {
+  width: auto;
+  min-width: 248px;
+  padding: 0 24px;
+  flex-shrink: 0;
+}
+
 .squad-sync-note {
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ink-sec);
-  text-align: center;
+  text-align: left;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4975,13 +5171,152 @@ body {
   border-color: var(--gold);
 }
 
-.squad-inspector-mount {
-  flex: 1;
+/* Shared Player Profile Modal (Squad & Market Sell List) */
+.player-profile-modal-card {
+  width: min(740px, 94vw);
+  max-height: min(90vh, 720px);
   overflow-y: auto;
-  padding: 14px 18px;
+  gap: 14px;
+}
+
+.player-profile-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.player-profile-header-info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.player-profile-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.player-profile-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--ink-sec);
+}
+
+.player-profile-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.player-profile-grid {
+  display: grid;
+  grid-template-columns: 290px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.player-profile-radar-col {
+  background: rgba(12, 18, 15, 0.65);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.player-profile-radar-col .radar-mount {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.player-profile-radar-col .radar-mount svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.player-profile-details-col {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
+}
+
+.player-profile-gk-note {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--ink-sec);
+  line-height: 1.45;
+}
+
+.player-profile-sell-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.player-profile-sell-note {
+  font-size: 12px;
+  color: var(--ink-sec);
+  line-height: 1.4;
+}
+
+.player-profile-sell-note.is-blocked {
+  color: #F2A89E;
+}
+
+.player-profile-sell-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.btn-profile-sell {
+  appearance: none;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 7px;
+  border: 1px solid rgba(230, 93, 80, 0.56);
+  background: rgba(220, 76, 62, 0.16);
+  color: #FFACA2;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
+}
+
+.btn-profile-sell:hover:not(:disabled) {
+  background: rgba(220, 76, 62, 0.28);
+  border-color: rgba(242, 116, 103, 0.85);
+  color: #FFD1CB;
+}
+
+.btn-profile-sell:disabled {
+  opacity: 0.5;
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--ink-muted);
+  cursor: not-allowed;
 }
 
 .species-picker {
@@ -5070,6 +5405,15 @@ body {
   align-items: center;
   gap: 10px;
   font-size: 12px;
+  cursor: pointer;
+  transition: border-color var(--t-fast), background var(--t-fast), box-shadow var(--t-fast);
+}
+
+.sell-chip:hover,
+.sell-chip:focus-visible {
+  border-color: var(--accent);
+  background: var(--surface-hi);
+  outline: none;
 }
 
 /* League & Cross-Algorithm Arena */
@@ -5278,10 +5622,20 @@ body {
   .tactics-rec-text {
     font-size: 11.5px;
   }
-  .squad-pitch-svg {
-    height: 266px;
+  .squad-content-grid {
+    grid-template-columns: minmax(0, 1fr) 292px;
+    gap: 14px;
   }
-  .view-squad,
+  .squad-token-disc {
+    width: 40px;
+    height: 40px;
+  }
+  .squad-token-num {
+    font-size: 14px;
+  }
+  .squad-token-label {
+    font-size: 10.5px;
+  }
   .view-league,
   .view-replays {
     grid-template-columns: 1fr 346px;
@@ -5290,12 +5644,8 @@ body {
   .squad-mentality-desc {
     display: none;
   }
-  .squad-inspector-mount {
-    padding: 10px 14px;
-    gap: 8px;
-  }
   .squad-kickoff-footer {
-    padding: 8px 14px 10px;
+    padding: 9px 16px;
   }
   .inspector-player-head {
     padding: 8px 12px;
@@ -5690,18 +6040,35 @@ body {
 
   /* Squad & Tactics */
   .view-squad {
+    gap: 12px;
+  }
+
+  .squad-board-mount {
+    overflow-y: visible;
+  }
+
+  .squad-content-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .squad-pitch-wrap {
+    max-width: 100%;
+  }
+
+  .squad-bench-strip {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow-y: visible;
+  }
+
+  .player-profile-grid {
     grid-template-columns: 1fr;
     gap: 12px;
   }
 
-  .squad-board-mount,
-  .squad-inspector-mount {
-    overflow-y: visible;
-  }
-
-  .squad-pitch-svg {
-    height: auto;
-    aspect-ratio: 2 / 1;
+  .player-profile-radar-col .radar-mount svg {
+    max-width: 260px;
   }
 
   /* Transfer Market */
@@ -5944,6 +6311,8 @@ body {
     right: 0;
     bottom: 0;
     z-index: 60;
+    flex-direction: column;
+    align-items: stretch;
     padding: 8px 12px max(10px, env(safe-area-inset-bottom));
     background: rgba(14, 21, 17, 0.96);
     backdrop-filter: blur(12px);
@@ -5953,9 +6322,15 @@ body {
     gap: 5px;
   }
 
+  .squad-kickoff-footer .btn-primary-cta {
+    width: 100%;
+    min-width: 0;
+  }
+
   .squad-kickoff-footer .squad-sync-note,
   .training-kickoff-footer .cta-footnote {
     font-size: 11px;
+    text-align: center;
     margin: 0;
   }
 
@@ -6381,8 +6756,7 @@ body {
   }
 
   /* Squad Phone Polish */
-  .squad-main-panel .panel-head,
-  .squad-inspector-panel .panel-head {
+  .squad-main-panel .panel-head {
     flex-direction: column;
     align-items: stretch;
     gap: 8px;
@@ -6430,6 +6804,16 @@ body {
 
   .squad-bench-strip {
     grid-template-columns: 1fr;
+  }
+
+  .player-profile-sell-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .player-profile-sell-actions {
+    display: grid;
+    grid-template-columns: 1fr auto;
   }
 
   /* Market Phone Polish */

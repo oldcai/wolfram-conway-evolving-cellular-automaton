@@ -482,13 +482,6 @@
           </div>
           <div class="panel-sep"></div>
           <div id="squad-board-mount" class="squad-board-mount"></div>
-        </div>
-        <aside class="panel squad-inspector-panel">
-          <div class="panel-head">
-            <h2 class="panel-title">球员档案与流派</h2>
-          </div>
-          <div class="panel-sep"></div>
-          <div id="squad-inspector-mount" class="squad-inspector-mount"></div>
           <div class="panel-sep"></div>
           <div class="squad-kickoff-footer">
             <div id="squad-training-sync-note" class="squad-sync-note">将同步执行今日训练 · 3 人参训</div>
@@ -497,7 +490,7 @@
               <svg width="14" height="14" aria-hidden="true"><use href="#icon-play"></use></svg>
             </button>
           </div>
-        </aside>
+        </div>
       </section>
 
       <!-- 4. TRANSFER MARKET VIEW -->
@@ -743,6 +736,21 @@
           <button id="btn-rename-dismiss" class="btn-secondary" type="button">先用当前队名</button>
           <button id="btn-rename-confirm" class="btn-primary-cta modal-confirm-btn" type="button">确认命名</button>
         </div>
+      </div>
+    </div>
+
+    <!-- Shared Player Profile Modal (Squad Starters / Bench / Market Sell List) -->
+    <div id="player-profile-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="player-profile-modal-title">
+      <div class="modal-card player-profile-modal-card">
+        <div class="player-profile-modal-head">
+          <div id="player-profile-modal-header-info" class="player-profile-header-info">
+            <h3 id="player-profile-modal-title" class="panel-title">球员档案与流派</h3>
+          </div>
+          <button id="btn-player-profile-close" class="card-remove-btn settings-close-btn" type="button" aria-label="关闭球员档案">
+            <svg width="13" height="13" aria-hidden="true"><use href="#icon-close"></use></svg>
+          </button>
+        </div>
+        <div id="player-profile-modal-body" class="player-profile-modal-body"></div>
       </div>
     </div>
 

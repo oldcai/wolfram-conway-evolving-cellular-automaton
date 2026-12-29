@@ -20,6 +20,9 @@ import {
   MARKET_FREEZE_FEE,
   MARKET_TRIAL_FEE,
   MATCH_PRIZES,
+  MIN_GK_COUNT,
+  MIN_OUTFIELD_COUNT,
+  MIN_SQUAD_SIZE,
   renameUserClub,
   repairLineupAndBench,
   rerollMarket,
@@ -371,8 +374,9 @@ class FootballManagerApp {
     accumMs: 0,
   };
 
-  // Squad tab state
-  private squadSelectedId: PlayerId | null = null;
+  // Squad tab state (drag-only swaps + shared Player Profile Modal)
+  private draggingSquadPlayerId: PlayerId | null = null;
+  private profileModalPlayerId: PlayerId | null = null;
 
   // Market Trial state
   private activeTrial: {
@@ -778,8 +782,8 @@ class FootballManagerApp {
     if (!this.inspectedPlayerId || !rosterIds.has(this.inspectedPlayerId)) {
       this.inspectedPlayerId = pairPlayers[0]?.id ?? soloPlayers[0]?.id ?? starters[1]?.id ?? starters[0]?.id ?? null;
     }
-    if (!this.squadSelectedId || !rosterIds.has(this.squadSelectedId)) {
-      this.squadSelectedId = starters[1]?.id ?? starters[0]?.id ?? null;
+    if (this.profileModalPlayerId && !rosterIds.has(this.profileModalPlayerId)) {
+      this.closePlayerProfileModal();
     }
   }
 
@@ -902,6 +906,28 @@ class FootballManagerApp {
         this.closeSettingsModal();
       }
     });
+    document.getElementById('btn-player-profile-close')?.addEventListener('click', () => {
+      this.closePlayerProfileModal();
+    });
+    document.getElementById('player-profile-modal')?.addEventListener('click', (ev) => {
+      if (ev.target === ev.currentTarget) {
+        this.closePlayerProfileModal();
+      }
+    });
+    window.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape') return;
+      const profileModal = document.getElementById('player-profile-modal');
+      if (profileModal && !profileModal.hidden) {
+        ev.preventDefault();
+        this.closePlayerProfileModal();
+        return;
+      }
+      const settingsModal = document.getElementById('settings-modal');
+      if (settingsModal && !settingsModal.hidden) {
+        ev.preventDefault();
+        this.closeSettingsModal();
+      }
+    });
     document.getElementById('btn-settings-sound')?.addEventListener('click', () => {
       this.toggleSoundEnabled(!this.settings.soundEnabled);
     });
@@ -1021,7 +1047,8 @@ class FootballManagerApp {
       this.matchSession = null;
       this.activeTrial = null;
       this.lastPairPreviewKey = '';
-      this.squadSelectedId = null;
+      this.closePlayerProfileModal();
+      this.draggingSquadPlayerId = null;
       this.syncDefaultTrainingSelections();
       this.saveSeason();
       this.refreshTrainingPreview(true);
@@ -1435,6 +1462,8 @@ class FootballManagerApp {
       if (settleOverlay) settleOverlay.hidden = true;
       this.hideReplayPrompt();
     }
+
+    this.closePlayerProfileModal();
 
     if (view === 'training') {
       this.renderTrainingView();
@@ -4021,10 +4050,256 @@ class FootballManagerApp {
   }
 
   // --------------------------------------------------------------------------
-  // TAB 3: SQUAD & TACTICS (SWAP STARTERS, FORMATION MASTERY, SPECIES SWITCHER)
+  // TAB 3: SQUAD & TACTICS (DRAG-ONLY SWAPS, SHARED PLAYER PROFILE MODAL)
   // --------------------------------------------------------------------------
 
-  private renderSquadTacticalPitchSvg(
+  private getPlayerSellEligibility(player: Player): {
+    canSell: boolean;
+    saleValue: number;
+    reason: string | null;
+    shortReason: string | null;
+  } {
+    const saleValue = computeSaleValue(player);
+    if (player.academyRescue) {
+      return { canSell: false, saleValue, reason: '青训应急球员不可出售', shortReason: '青训保护' };
+    }
+    if (this.season.roster.length <= MIN_SQUAD_SIZE) {
+      return {
+        canSell: false,
+        saleValue,
+        reason: `阵容至少保留 ${MIN_SQUAD_SIZE} 名球员，无法出售`,
+        shortReason: `至少保留 ${MIN_SQUAD_SIZE} 人`,
+      };
+    }
+    const gkCount = this.season.roster.filter((p) => p.position === 'GK').length;
+    const ofCount = this.season.roster.filter((p) => p.position === 'OUTFIELD').length;
+    if (player.position === 'GK' && gkCount <= MIN_GK_COUNT) {
+      return { canSell: false, saleValue, reason: '至少需要保留 1 名门将，无法出售', shortReason: '唯一门将' };
+    }
+    if (player.position === 'OUTFIELD' && ofCount <= MIN_OUTFIELD_COUNT) {
+      return {
+        canSell: false,
+        saleValue,
+        reason: `至少需要保留 ${MIN_OUTFIELD_COUNT} 名外场球员，无法出售`,
+        shortReason: `至少保留 ${MIN_OUTFIELD_COUNT} 名外场`,
+      };
+    }
+    return { canSell: true, saleValue, reason: null, shortReason: null };
+  }
+
+  private openPlayerProfileModal(playerId: PlayerId): void {
+    const player = this.season.roster.find((p) => p.id === playerId);
+    if (!player) return;
+    this.profileModalPlayerId = playerId;
+    const modal = document.getElementById('player-profile-modal');
+    if (modal) modal.hidden = false;
+    this.renderPlayerProfileModal();
+    this.syncSquadModalHighlight();
+  }
+
+  private closePlayerProfileModal(): void {
+    this.profileModalPlayerId = null;
+    const modal = document.getElementById('player-profile-modal');
+    if (modal) modal.hidden = true;
+    this.syncSquadModalHighlight();
+  }
+
+  private syncSquadModalHighlight(): void {
+    document.querySelectorAll<HTMLElement>('#view-squad [data-squad-card]').forEach((el) => {
+      const pid = el.getAttribute('data-squad-card');
+      el.classList.toggle('is-modal-open', Boolean(this.profileModalPlayerId && pid === this.profileModalPlayerId));
+    });
+  }
+
+  private renderPlayerProfileModal(): void {
+    const headerInfo = document.getElementById('player-profile-modal-header-info');
+    const body = document.getElementById('player-profile-modal-body');
+    if (!headerInfo || !body) return;
+    const pid = this.profileModalPlayerId;
+    const selPlayer = pid ? this.season.roster.find((p) => p.id === pid) : null;
+    if (!selPlayer) {
+      this.closePlayerProfileModal();
+      return;
+    }
+
+    const starters = getActiveStarters(this.season);
+    const lineupMap = this.season.activeTactics.lineup as Record<string, PlayerId>;
+    let roleLabel = selPlayer.position === 'GK' ? 'GK' : '替补';
+    for (const [role, mappedId] of Object.entries(lineupMap)) {
+      if (mappedId === selPlayer.id) {
+        roleLabel = role;
+        break;
+      }
+    }
+    const isStarter = starters.some((p) => p.id === selPlayer.id);
+    const badgeLabel = isStarter ? roleLabel : selPlayer.position === 'GK' ? 'GK 替补' : '替补';
+    const badgeCls = this.getPosBadgeClass(selPlayer.position === 'GK' ? 'GK' : roleLabel);
+    const stam = Math.round(selPlayer.preMatchFitness * 100);
+    const sellElig = this.getPlayerSellEligibility(selPlayer);
+
+    const pairs = this.season.roster
+      .filter((o) => o.id !== selPlayer.id && o.position === 'OUTFIELD')
+      .map((o) => ({ o, c: getPairChem(this.season.pairChemistry, selPlayer.id, o.id) }))
+      .filter((x) => x.c > 0)
+      .sort((a, b) => b.c - a.c)
+      .slice(0, 2);
+
+    headerInfo.innerHTML = `
+      <div class="player-profile-title-row">
+        <span class="pos-badge ${badgeCls}">${badgeLabel}</span>
+        <h3 id="player-profile-modal-title" class="panel-title">${selPlayer.name} · ${selPlayer.archetypeTag}</h3>
+        ${renderSchoolBadgeHtml(selPlayer.brainSpecies)}
+      </div>
+      <div class="player-profile-meta-row">
+        <span>总评 <strong class="num text-ink">${getPlayerOverall(selPlayer)}</strong></span>
+        <span>${selPlayer.age} 岁</span>
+        <span>合同 <strong class="num text-ink">¥${selPlayer.contractValue}</strong></span>
+        <span>周薪 <strong class="num">¥${selPlayer.weeklyWage}</strong></span>
+        ${
+          this.settings.staminaEnabled
+            ? `<span class="stamina-mini">体能
+                 <span class="stamina-bar"><span class="stamina-bar-fill" style="width:${stam}%;background:${this.getStaminaColor(stam)}"></span></span>
+                 <span class="stamina-pct num">${stam}%</span>
+               </span>`
+            : ''
+        }
+        ${this.renderNewArrivalPillHtml(selPlayer)}
+        ${this.renderSkillPillsHtml(selPlayer)}
+      </div>
+    `;
+
+    body.innerHTML = `
+      <div class="player-profile-grid">
+        <div class="player-profile-radar-col">
+          <div class="section-head" style="width:100%;margin-bottom:2px">
+            <h4 class="section-title">六维能力画像</h4>
+            <span class="num text-muted" style="font-size:11.5px">总和 ${getPlayerStatSum(selPlayer)}</span>
+          </div>
+          <div id="profile-modal-radar-box" class="radar-mount"></div>
+        </div>
+        <div class="player-profile-details-col">
+          ${
+            selPlayer.position === 'OUTFIELD'
+              ? `<div>
+                   <div class="section-head" style="margin-bottom:6px">
+                     <h4 class="section-title">四维球风倾向</h4>
+                   </div>
+                   <div id="profile-modal-playstyle-box" class="playstyle-mount"></div>
+                 </div>`
+              : `<div class="player-profile-gk-note">
+                   门将专注于扑救反应、出击覆盖、手控球与发球组织；可通过「个人专项场」或「全队合练场」继续提升关键属性。
+                 </div>`
+          }
+          <div>
+            <div class="section-head" style="margin-bottom:6px">
+              <h4 class="section-title">切换 AI 决策流派（实时实验）</h4>
+            </div>
+            <div class="species-picker">
+              ${PHASE1_SPECIES.map(
+                (sp) => `
+                <button class="species-opt ${selPlayer.brainSpecies === sp ? 'is-active' : ''}" data-profile-set-species="${sp}" type="button">
+                  ${SCHOOL_META[sp].label}
+                </button>
+              `,
+              ).join('')}
+            </div>
+          </div>
+          ${
+            pairs.length > 0
+              ? `<div class="digest-rows">
+                   ${pairs
+                     .map(
+                       ({ o, c }) =>
+                         `<div class="digest-row"><span class="text-muted">默契 · ${o.name}</span><strong class="text-gold num">Lv.${getPairChemistryLevel(c)} (${Math.round(c * 100)}%)</strong></div>`,
+                     )
+                     .join('')}
+                 </div>`
+              : ''
+          }
+        </div>
+      </div>
+      <div class="player-profile-sell-bar">
+        <span class="player-profile-sell-note ${sellElig.canSell ? '' : 'is-blocked'}">
+          ${
+            sellElig.canSell
+              ? `按合同价 65% 回收（¥${sellElig.saleValue}）· 本周薪资需至周末结算`
+              : sellElig.reason
+          }
+        </span>
+        <div class="player-profile-sell-actions">
+          <button id="btn-player-profile-sell" class="btn-profile-sell" type="button" ${sellElig.canSell ? '' : `disabled title="${sellElig.reason ?? ''}"`}>
+            ${sellElig.canSell ? `出售球员 · 回收 ¥${sellElig.saleValue}` : `无法出售 · ${sellElig.shortReason ?? '不可出售'}`}
+          </button>
+          <button id="btn-player-profile-footer-close" class="btn-secondary" style="height:36px" type="button">关闭</button>
+        </div>
+      </div>
+    `;
+
+    const rBox = document.getElementById('profile-modal-radar-box');
+    if (rBox) {
+      mountRadar(rBox, {
+        position: selPlayer.position,
+        primary: selPlayer.stats,
+        width: 266,
+        height: 196,
+        staminaEnabled: this.settings.staminaEnabled,
+      });
+    }
+    const pBox = document.getElementById('profile-modal-playstyle-box');
+    if (pBox && selPlayer.position === 'OUTFIELD') {
+      mountPlaystyleSpectrum(pBox, { current: selPlayer.style });
+    }
+
+    body.querySelectorAll<HTMLButtonElement>('[data-profile-set-species]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const sp = b.dataset.profileSetSpecies as BrainSpeciesId;
+        const idx = this.season.roster.findIndex((p) => p.id === selPlayer.id);
+        if (idx >= 0) {
+          this.season.roster[idx] = { ...this.season.roster[idx], brainSpecies: sp };
+          this.saveSeason();
+          this.refreshTrainingPreview();
+          if (this.activeView === 'squad') this.renderSquadView();
+          else if (this.activeView === 'market') this.renderMarketView();
+          this.renderPlayerProfileModal();
+          this.showToast(`${selPlayer.name} 已切换至「${SCHOOL_META[sp].label}」流派`);
+        }
+      });
+    });
+
+    document.getElementById('btn-player-profile-sell')?.addEventListener('click', () => {
+      this.handleSellRosterPlayer(selPlayer.id, true);
+    });
+    document.getElementById('btn-player-profile-footer-close')?.addEventListener('click', () => {
+      this.closePlayerProfileModal();
+    });
+  }
+
+  private handleSellRosterPlayer(playerId: PlayerId, fromModal: boolean): void {
+    const res = sellRosterPlayer(this.season, playerId);
+    if (!res.ok) {
+      this.showToast(res.error ?? '无法出售');
+      return;
+    }
+    this.season = res.state;
+    this.saveSeason();
+    this.syncDefaultTrainingSelections();
+    this.refreshTrainingPreview();
+    if (fromModal || this.profileModalPlayerId === playerId) {
+      this.closePlayerProfileModal();
+    }
+    this.renderHeader();
+    if (this.activeView === 'squad') {
+      this.renderSquadView();
+    } else if (this.activeView === 'market') {
+      this.renderMarketView();
+    } else {
+      this.renderSquadView();
+      this.renderMarketView();
+    }
+    this.showToast(`已出售 ${res.data?.player.name}，回收 ¥${res.data?.saleValue ?? 0}`);
+  }
+
+  private renderSquadTacticalPitchHtml(
     starters: readonly Player[],
     formation: FormationId,
     mentality: MentalityId,
@@ -4145,27 +4420,21 @@ class FootballManagerApp {
     const gbW = (2.2 / 40) * fw;
     const gbH = (5.6 / 24) * fh;
 
-    // Interactive Starter Tokens
+    // Interactive Starter Tokens rendered as HTML overlays for reliable HTML5 DnD across all browsers
     const tokensHtml = nodes
       .map((n) => {
-        const sel = n.player.id === this.squadSelectedId;
+        const isModalOpen = n.player.id === this.profileModalPlayerId;
         const meta = SCHOOL_META[n.player.brainSpecies];
-        const labelText = `${n.player.name} · ${n.role}`;
-        const pillW = Math.max(66, labelText.length * 8.5 + 18);
+        const leftPct = (n.sx / W) * 100;
+        const topPct = (n.sy / H) * 100;
         return `
-          <g class="squad-pitch-token" data-squad-card="${n.player.id}" role="button" tabindex="0" aria-label="${n.player.name} ${n.role}">
-            <ellipse cx="${(n.sx + 2).toFixed(1)}" cy="${(n.sy + 20).toFixed(1)}" rx="17" ry="6" fill="rgba(4,14,8,0.46)" />
-            ${
-              sel
-                ? `<circle cx="${n.sx.toFixed(1)}" cy="${n.sy.toFixed(1)}" r="25" fill="none" stroke="#EAB348" stroke-width="2" stroke-dasharray="5 3" />`
-                : `<circle cx="${n.sx.toFixed(1)}" cy="${n.sy.toFixed(1)}" r="21.5" fill="none" stroke="rgba(250,230,178,0.34)" stroke-width="1.3" />`
-            }
-            <circle class="squad-token-ring" cx="${n.sx.toFixed(1)}" cy="${n.sy.toFixed(1)}" r="18" fill="#DC4C3E" stroke="${sel ? '#F5D47A' : '#FAF4E8'}" stroke-width="${sel ? '2.6' : '2.1'}" />
-            <circle cx="${(n.sx + 12.8).toFixed(1)}" cy="${(n.sy - 12.8).toFixed(1)}" r="4.2" fill="${meta.accentHex}" stroke="#0D1410" stroke-width="1.4" />
-            <text x="${n.sx.toFixed(1)}" y="${(n.sy + 5).toFixed(1)}" text-anchor="middle" fill="#FAF8F5" font-size="15" font-weight="700" font-family="'DIN Alternate','SF Pro Display',sans-serif">${n.role === 'GK' ? 'GK' : n.num}</text>
-            <rect x="${(n.sx - pillW / 2).toFixed(1)}" y="${(n.sy + 23).toFixed(1)}" width="${pillW.toFixed(1)}" height="20" rx="5" fill="rgba(16,13,12,0.95)" stroke="${sel ? '#EAB348' : 'rgba(240,174,114,0.55)'}" stroke-width="${sel ? '1.3' : '1'}" />
-            <text x="${n.sx.toFixed(1)}" y="${(n.sy + 36.5).toFixed(1)}" text-anchor="middle" fill="#FFF9F2" font-size="11" font-weight="600" font-family="'PingFang SC','SF Pro Display',sans-serif">${labelText}</text>
-          </g>
+          <div class="squad-pitch-token ${isModalOpen ? 'is-modal-open' : ''}" draggable="true" data-squad-card="${n.player.id}" data-squad-role="${n.role}" data-squad-pos="${n.player.position}" data-squad-zone="starter" role="button" tabindex="0" aria-label="${n.player.name} ${n.role}" title="点击查看 ${n.player.name} 档案 · 拖拽交换位置" style="left:${leftPct.toFixed(2)}%;top:${topPct.toFixed(2)}%">
+            <div class="squad-token-disc">
+              <span class="squad-token-num num">${n.role === 'GK' ? 'GK' : n.num}</span>
+              <span class="squad-token-species-dot" style="background:${meta.accentHex}"></span>
+            </div>
+            <span class="squad-token-label">${n.player.name} · ${n.role}</span>
+          </div>
         `;
       })
       .join('');
@@ -4188,8 +4457,8 @@ class FootballManagerApp {
           <text x="${(midX + 6).toFixed(1)}" y="${(padY + 20.5).toFixed(1)}" text-anchor="middle" fill="#F5EFE6" font-size="11" font-weight="600" font-family="'PingFang SC','SF Pro Display',sans-serif">${FORMATION_LABELS[formation]} · ${mSpec.labelZh} · 进攻方向 →</text>
           ${skeletonLines.join('')}
           ${chemLinks.join('')}
-          ${tokensHtml}
         </svg>
+        <div class="squad-pitch-tokens-layer">${tokensHtml}</div>
       </div>
     `;
   }
@@ -4223,12 +4492,13 @@ class FootballManagerApp {
 
     const benchCardHtml = (p: Player, idx: number): string => {
       const role = p.position === 'GK' ? 'GK' : '替补';
-      const sel = p.id === this.squadSelectedId;
+      const isModalOpen = p.id === this.profileModalPlayerId;
       const stam = Math.round(p.preMatchFitness * 100);
       const newArrivalPill = this.renderNewArrivalPillHtml(p);
       return `
-        <div class="squad-bench-card ${sel ? 'is-selected' : ''}" data-squad-card="${p.id}">
+        <div class="squad-bench-card ${isModalOpen ? 'is-modal-open' : ''}" draggable="true" data-squad-card="${p.id}" data-squad-pos="${p.position}" data-squad-zone="bench" role="button" tabindex="0" aria-label="${p.name} ${role}" title="点击查看 ${p.name} 档案 · 拖拽到首发位置上场">
           <div class="roster-row-top">
+            <svg class="drag-grip" width="10" height="14" aria-hidden="true"><use href="#icon-grip"></use></svg>
             <span class="pos-badge ${this.getPosBadgeClass(role)}">${role}</span>
             <span class="roster-name">${p.name}</span>
             <span class="roster-num num">#${this.getShirtNumber(p, idx + 1)}</span>
@@ -4251,7 +4521,7 @@ class FootballManagerApp {
     };
 
     if (board) {
-      const pitchSvg = this.renderSquadTacticalPitchSvg(starters, curForm, curMent);
+      const pitchHtml = this.renderSquadTacticalPitchHtml(starters, curForm, curMent);
       const showFirstMatchGuide = this.season.matchesCompleted === 0 && this.season.phase !== 'OFFSEASON';
       const baseMasteryPct = Math.round((this.season.formationMastery['1-2-1'] ?? 0.68) * 100);
       const onboardingBannerHtml = showFirstMatchGuide
@@ -4282,19 +4552,27 @@ class FootballManagerApp {
             }).join('')}
           </div>
         </div>
-        <div>
-          <div class="section-head" style="margin-bottom:6px">
-            <h3 class="section-title">5v5 首发阵型图（${FORMATION_LABELS[curForm]} · 熟练度 ${Math.round((this.season.formationMastery[curForm] ?? 0) * 100)}%）</h3>
-            <span class="text-muted">点场上球员查看档案 · 再点另一名首发或替补即可一键换位</span>
+        <div class="squad-content-grid">
+          <div class="squad-pitch-section">
+            <div class="section-head" style="margin-bottom:6px">
+              <h3 class="section-title">5v5 首发阵型图（${FORMATION_LABELS[curForm]} · 熟练度 ${Math.round((this.season.formationMastery[curForm] ?? 0) * 100)}%）</h3>
+              <span class="text-muted">点击球员查看完整档案 · 拖拽球员交换位置</span>
+            </div>
+            ${pitchHtml}
           </div>
-          ${pitchSvg}
-        </div>
-        <div>
-          <div class="section-head" style="margin-bottom:6px">
-            <h3 class="section-title">替补席（${bench.length} 人）</h3>
-            <span class="text-muted">选中场上首发后点替补即可换入首发</span>
+          <div class="squad-bench-section">
+            <div class="section-head" style="margin-bottom:6px">
+              <h3 class="section-title">替补席（${bench.length} 人）</h3>
+              <span class="text-muted">拖拽到首发换人 · 点击查看档案</span>
+            </div>
+            <div class="squad-bench-strip">
+              ${
+                bench.length > 0
+                  ? bench.map((p, i) => benchCardHtml(p, i + 10)).join('')
+                  : `<div class="squad-bench-empty">当前暂无替补球员 · 可前往「转会市场」引援补强</div>`
+              }
+            </div>
           </div>
-          <div class="squad-bench-strip">${bench.map((p, i) => benchCardHtml(p, i + 10)).join('')}</div>
         </div>
       `;
 
@@ -4302,102 +4580,75 @@ class FootballManagerApp {
         b.addEventListener('click', () => this.changeDefaultMentality(b.dataset.squadMentality as MentalityId));
       });
 
-      board.querySelectorAll<Element>('[data-squad-card]').forEach((el) => {
+      const squadCards = board.querySelectorAll<HTMLElement>('[data-squad-card]');
+      squadCards.forEach((el) => {
+        const pid = el.getAttribute('data-squad-card')!;
+        const zone = el.getAttribute('data-squad-zone');
+
+        // Click ONLY opens the shared Player Profile Modal (never swaps/substitutes)
         el.addEventListener('click', () => {
-          const pid = el.getAttribute('data-squad-card')!;
-          if (this.squadSelectedId && this.squadSelectedId !== pid) {
-            this.trySwapSquadPlayers(this.squadSelectedId, pid);
-          } else {
-            this.squadSelectedId = pid;
-            this.renderSquadView();
+          this.openPlayerProfileModal(pid);
+        });
+        el.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            this.openPlayerProfileModal(pid);
           }
+        });
+
+        // HTML5 Drag-and-Drop is the ONLY way to swap starters or substitute bench <-> starter
+        el.addEventListener('dragstart', (ev) => {
+          this.draggingSquadPlayerId = pid;
+          el.classList.add('is-dragging');
+          if (ev.dataTransfer) {
+            ev.dataTransfer.setData('text/plain', pid);
+            ev.dataTransfer.effectAllowed = 'move';
+          }
+        });
+
+        el.addEventListener('dragover', (ev) => {
+          ev.preventDefault();
+          const srcId = this.draggingSquadPlayerId;
+          if (!srcId || srcId === pid) return;
+          const srcPlayer = this.season.roster.find((p) => p.id === srcId);
+          const dstPlayer = this.season.roster.find((p) => p.id === pid);
+          const srcIsStarter = starterIds.has(srcId);
+          const dstIsStarter = zone === 'starter' || starterIds.has(pid);
+          const invalid =
+            !srcPlayer ||
+            !dstPlayer ||
+            srcPlayer.position !== dstPlayer.position ||
+            (!srcIsStarter && !dstIsStarter);
+          el.classList.toggle('is-drag-invalid', invalid);
+          el.classList.toggle('is-drag-over', !invalid);
+          if (ev.dataTransfer) {
+            ev.dataTransfer.dropEffect = invalid ? 'none' : 'move';
+          }
+        });
+
+        el.addEventListener('dragleave', (ev) => {
+          const rel = ev.relatedTarget as Node | null;
+          if (rel && el.contains(rel)) return;
+          el.classList.remove('is-drag-over', 'is-drag-invalid');
+        });
+
+        el.addEventListener('drop', (ev) => {
+          ev.preventDefault();
+          el.classList.remove('is-drag-over', 'is-drag-invalid');
+          const srcId = ev.dataTransfer?.getData('text/plain') || this.draggingSquadPlayerId;
+          this.draggingSquadPlayerId = null;
+          if (!srcId || srcId === pid) return;
+          this.trySwapSquadPlayers(srcId, pid);
+        });
+
+        el.addEventListener('dragend', () => {
+          this.draggingSquadPlayerId = null;
+          squadCards.forEach((c) => c.classList.remove('is-dragging', 'is-drag-over', 'is-drag-invalid'));
         });
       });
     }
 
-    // Right inspector for selected player (full radar + skills + playstyle + AI species experimentation)
-    const insp = document.getElementById('squad-inspector-mount');
-    const selPlayer = this.season.roster.find((p) => p.id === this.squadSelectedId) ?? starters[0];
-    if (insp && selPlayer) {
-      const pairs = this.season.roster
-        .filter((o) => o.id !== selPlayer.id && o.position === 'OUTFIELD')
-        .map((o) => ({ o, c: getPairChem(this.season.pairChemistry, selPlayer.id, o.id) }))
-        .filter((x) => x.c > 0)
-        .sort((a, b) => b.c - a.c)
-        .slice(0, 2);
-
-      insp.innerHTML = `
-        <div class="section-head" style="margin-bottom:0">
-          <h3 class="panel-title">${selPlayer.name} · ${selPlayer.archetypeTag}</h3>
-          ${renderSchoolBadgeHtml(selPlayer.brainSpecies)}
-        </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-          <span class="text-muted" style="font-size:11.5px">${selPlayer.age} 岁 · 合同 ¥${selPlayer.contractValue} · 周薪 ¥${selPlayer.weeklyWage}</span>
-          ${this.renderNewArrivalPillHtml(selPlayer)}
-          ${this.renderSkillPillsHtml(selPlayer)}
-        </div>
-        <div id="squad-radar-box" class="radar-mount"></div>
-        <div id="squad-playstyle-box" class="playstyle-mount"></div>
-        <div class="panel-sep"></div>
-        <div>
-          <div class="section-head" style="margin-bottom:6px">
-            <h3 class="section-title">切换 AI 决策流派（实时实验）</h3>
-          </div>
-          <div class="species-picker">
-            ${PHASE1_SPECIES.map(
-              (sp) => `
-              <button class="species-opt ${selPlayer.brainSpecies === sp ? 'is-active' : ''}" data-set-species="${sp}" type="button">
-                ${SCHOOL_META[sp].label}
-              </button>
-            `,
-            ).join('')}
-          </div>
-        </div>
-        ${
-          pairs.length > 0
-            ? `<div class="digest-rows" style="margin-top:2px">
-                 ${pairs
-                   .map(
-                     ({ o, c }) =>
-                       `<div class="digest-row"><span class="text-muted">默契 · ${o.name}</span><strong class="text-gold num">Lv.${getPairChemistryLevel(c)} (${Math.round(c * 100)}%)</strong></div>`,
-                   )
-                   .join('')}
-               </div>`
-            : ''
-        }
-      `;
-
-      const rBox = document.getElementById('squad-radar-box');
-      if (rBox) {
-        mountRadar(rBox, {
-          position: selPlayer.position,
-          primary: selPlayer.stats,
-          width: 280,
-          height: 196,
-          staminaEnabled: this.settings.staminaEnabled,
-        });
-      }
-      const pBox = document.getElementById('squad-playstyle-box');
-      if (pBox && selPlayer.position === 'OUTFIELD') {
-        mountPlaystyleSpectrum(pBox, { current: selPlayer.style });
-      }
-
-      insp.querySelectorAll<HTMLButtonElement>('[data-set-species]').forEach((b) => {
-        b.addEventListener('click', () => {
-          const sp = b.dataset.setSpecies as BrainSpeciesId;
-          const idx = this.season.roster.findIndex((p) => p.id === selPlayer.id);
-          if (idx >= 0) {
-            this.season.roster[idx] = { ...this.season.roster[idx], brainSpecies: sp };
-            this.saveSeason();
-            this.refreshTrainingPreview();
-            this.renderSquadView();
-            this.showToast(`${selPlayer.name} 已切换至「${SCHOOL_META[sp].label}」流派`);
-          }
-        });
-      });
-    }
-
-    // Bottom Sticky Kickoff CTA & Training Sync Note in Squad Inspector
+    // Bottom Action Bar Kickoff CTA & Training Sync Note
     const syncNote = document.getElementById('squad-training-sync-note');
     const kickBtn = document.getElementById('btn-squad-kickoff');
     const kickLabel = document.getElementById('btn-squad-kickoff-label');
@@ -4444,8 +4695,6 @@ class FootballManagerApp {
 
     if (pA.position !== pB.position) {
       this.showToast('门将与外场球员不能互换位置');
-      this.squadSelectedId = idB;
-      this.renderSquadView();
       return;
     }
 
@@ -4465,8 +4714,7 @@ class FootballManagerApp {
     } else if (!roleA && roleB) {
       lineup[roleB] = idA;
     } else {
-      this.squadSelectedId = idB;
-      this.renderSquadView();
+      // Bench <-> bench has no lineup change
       return;
     }
 
@@ -4475,7 +4723,6 @@ class FootballManagerApp {
       lineup,
     } as FormationSelection;
     repairLineupAndBench(this.season);
-    this.squadSelectedId = idB;
     this.saveSeason();
     this.refreshTrainingPreview();
     this.renderSquadView();
@@ -4621,28 +4868,35 @@ class FootballManagerApp {
     if (sellEl) {
       sellEl.innerHTML = this.season.roster
         .map((p) => {
-          const sv = computeSaleValue(p);
+          const sellElig = this.getPlayerSellEligibility(p);
           return `
-            <div class="sell-chip">
+            <div class="sell-chip" data-profile-player="${p.id}" role="button" tabindex="0" title="点击查看 ${p.name} 完整档案">
               <strong>${p.name}</strong>
               ${renderSchoolBadgeHtml(p.brainSpecies)}
-              <span class="num text-muted">¥${sv}</span>
-              <button class="stat-chip" data-sell-id="${p.id}" ${p.academyRescue ? 'disabled' : ''} type="button">${p.academyRescue ? '青训' : '出售'}</button>
+              <span class="num text-muted">¥${sellElig.saleValue}</span>
+              <button class="stat-chip" data-sell-id="${p.id}" ${sellElig.canSell ? '' : `disabled title="${sellElig.reason ?? ''}"`} type="button">${p.academyRescue ? '青训' : '出售'}</button>
             </div>
           `;
         })
         .join('');
 
+      sellEl.querySelectorAll<HTMLElement>('[data-profile-player]').forEach((chip) => {
+        const pid = chip.dataset.profilePlayer!;
+        chip.addEventListener('click', () => {
+          this.openPlayerProfileModal(pid);
+        });
+        chip.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            this.openPlayerProfileModal(pid);
+          }
+        });
+      });
+
       sellEl.querySelectorAll<HTMLButtonElement>('[data-sell-id]').forEach((b) => {
-        b.addEventListener('click', () => {
-          const res = sellRosterPlayer(this.season, b.dataset.sellId!);
-          if (!res.ok) return this.showToast(res.error ?? '无法出售');
-          this.season = res.state;
-          this.saveSeason();
-          this.syncDefaultTrainingSelections();
-          this.renderHeader();
-          this.renderMarketView();
-          this.showToast(`已出售 ${res.data?.player.name}，回收 ¥${res.data?.saleValue ?? 0}`);
+        b.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          this.handleSellRosterPlayer(b.dataset.sellId!, false);
         });
       });
     }
